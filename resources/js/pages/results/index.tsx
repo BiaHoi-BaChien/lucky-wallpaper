@@ -14,6 +14,7 @@ import { FormEvent } from 'react';
 interface Wallpaper {
     id: number;
     target_date: string;
+    direction_label: string;
     title: string | null;
     art_style: string | null;
     composition: string | null;
@@ -88,6 +89,7 @@ export default function Results({
                             <CardDescription>
                                 {wallpaper.target_date}・{wallpaper.art_style ?? '画風未設定'}・{wallpaperStateLabel(wallpaper.state)}
                             </CardDescription>
+                            <p className="text-sm font-medium">主方位 {wallpaper.direction_label}</p>
                         </CardHeader>
                         <CardContent className="space-y-5">
                             {imageAvailable && (
