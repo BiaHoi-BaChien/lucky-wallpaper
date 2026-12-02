@@ -75,6 +75,7 @@ class WallpaperWorkflowTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('results/index', false)
                 ->where('wallpaper.id', $wallpaper->id)
+                ->where('wallpaper.direction_label', '方位情報なし')
                 ->where('imageAvailable', true));
     }
 

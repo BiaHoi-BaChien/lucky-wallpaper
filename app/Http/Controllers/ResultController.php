@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\SyncWallpaperResultToNotion;
 use App\Models\SyncRun;
 use App\Models\Wallpaper;
+use App\Services\KigakuPolicy;
 use App\Services\NotionClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -27,7 +28,10 @@ class ResultController extends Controller
         return Inertia::render('results/index', [
             'defaultDate' => $defaultDate,
             'selectedDate' => $date,
-            'wallpaper' => $wallpaper,
+            'wallpaper' => $wallpaper === null ? null : [
+                ...$wallpaper->attributesToArray(),
+                'direction_label' => KigakuPolicy::GROUPS[KigakuPolicy::group($wallpaper->kigaku())],
+            ],
             'imageAvailable' => $wallpaper !== null && ($localImageAvailable
                 || $notion->hasWallpaperImage($wallpaper->notion_page_id)),
             'latestRun' => $date === '' || ! $notion->isConfigured() ? null : SyncRun::query()

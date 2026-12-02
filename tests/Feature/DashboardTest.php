@@ -29,8 +29,8 @@ class DashboardTest extends TestCase
 
     public function test_latest_wallpaper_shortcut_uses_target_date_even_with_a_registered_result(): void
     {
-        $latest = Wallpaper::factory()->create([
-            'target_date' => '2026-10-22', 'prize_vnd' => 0, 'created_at' => '2026-10-20 12:00:00',
+        $latest = Fixtures::wallpaper('2026-10-22', direction: 'southwest', attributes: [
+            'prize_vnd' => 0, 'created_at' => '2026-10-20 12:00:00',
         ]);
         Wallpaper::factory()->create([
             'target_date' => '2026-10-21', 'created_at' => '2026-10-21 12:00:00',
@@ -41,7 +41,8 @@ class DashboardTest extends TestCase
 
         $this->get(route('results.index', ['date' => '2026-10-22']))->assertInertia(fn (Assert $page) => $page
             ->component('results/index')->where('selectedDate', '2026-10-22')
-            ->where('wallpaper.id', $latest->id)->where('wallpaper.prize_vnd', 0));
+            ->where('wallpaper.id', $latest->id)->where('wallpaper.prize_vnd', 0)
+            ->where('wallpaper.direction_label', '南西'));
     }
 
     public function test_counts_only_primary_direction_and_uses_weighted_ticket_totals(): void
