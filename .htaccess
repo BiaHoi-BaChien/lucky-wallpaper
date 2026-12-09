@@ -6,7 +6,7 @@ DirectoryIndex index.php
 </IfModule>
 
 <IfModule mod_authz_core.c>
-    <FilesMatch "(?i)^(?:\.|auth\.json|composer\.(?:json|lock)|package(?:-lock)?\.json|phpunit\.xml|phpstan\.neon|vite\.config\.js|eslint\.config\.js|components\.json|artisan)$">
+    <FilesMatch "(?i)^(?:\.env(?:\..*)?|auth\.json|composer\.(?:json|lock)|package(?:-lock)?\.json|phpunit\.xml|phpstan\.neon|vite\.config\.js|eslint\.config\.js|components\.json|artisan)$">
         Require all denied
     </FilesMatch>
 
@@ -16,7 +16,7 @@ DirectoryIndex index.php
 </IfModule>
 
 <IfModule !mod_authz_core.c>
-    <FilesMatch "(?i)^(?:\.|auth\.json|composer\.(?:json|lock)|package(?:-lock)?\.json|phpunit\.xml|phpstan\.neon|vite\.config\.js|eslint\.config\.js|components\.json|artisan)$">
+    <FilesMatch "(?i)^(?:\.env(?:\..*)?|auth\.json|composer\.(?:json|lock)|package(?:-lock)?\.json|phpunit\.xml|phpstan\.neon|vite\.config\.js|eslint\.config\.js|components\.json|artisan)$">
         Order allow,deny
         Deny from all
     </FilesMatch>

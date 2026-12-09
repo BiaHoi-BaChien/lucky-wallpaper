@@ -110,27 +110,37 @@ jobs:
           chmod 600 "$HOME/.ssh/hostinger" "$HOME/.ssh/known_hosts"
 
       - name: Prepare Hostinger
+        id: prepare_hostinger
         if: steps.freshness.outputs.deploy == 'true'
         env:
           SSH_HOST: ${{ secrets.HOSTINGER_SSH_HOST }}
           SSH_PORT: ${{ secrets.HOSTINGER_SSH_PORT }}
           SSH_USER: ${{ secrets.HOSTINGER_SSH_USER }}
         run: |
+          # Protect a fresh document root before asking for any production secrets.
+          ssh -i "$HOME/.ssh/hostinger" -p "$SSH_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH'"
+          rsync -az --checksum \
+            -e "ssh -i $HOME/.ssh/hostinger -p $SSH_PORT -o BatchMode=yes -o StrictHostKeyChecking=yes" \
+            "$DEPLOY_ARTIFACT/.htaccess" "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/.htaccess"
+
           ssh -i "$HOME/.ssh/hostinger" -p "$SSH_PORT" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes \
             "$SSH_USER@$SSH_HOST" \
             "set -e
-             mkdir -p '$DEPLOY_PATH' \
+             test -f '$DEPLOY_PATH/.htaccess' && test -s '$DEPLOY_PATH/.htaccess' || exit 1
+             test -f '$DEPLOY_PATH/.env' && test -s '$DEPLOY_PATH/.env' || {
+               echo 'Missing production .env. Verify HTTP denial before provisioning secrets (docs/hostinger.md).' >&2
+               exit 1
+             }
+             mkdir -p \
                '$DEPLOY_PATH/storage/app/private/wallpapers' \
                '$DEPLOY_PATH/storage/framework/cache/data' \
                '$DEPLOY_PATH/storage/framework/sessions' \
                '$DEPLOY_PATH/storage/framework/views' \
                '$DEPLOY_PATH/storage/logs' \
                '$DEPLOY_PATH/bootstrap/cache'
-             test -f '$DEPLOY_PATH/.env' || {
-               echo 'Missing production .env at $DEPLOY_PATH/.env' >&2
-               exit 1
-             }
              if [ -f '$DEPLOY_PATH/artisan' ]; then
                cd '$DEPLOY_PATH'
                php artisan down --retry=60 || true
@@ -173,7 +183,7 @@ jobs:
              php artisan up"
 
       - name: Ensure application is online
-        if: always() && steps.freshness.outputs.deploy == 'true'
+        if: always() && steps.prepare_hostinger.outcome == 'success'
         continue-on-error: true
         env:
           SSH_HOST: ${{ secrets.HOSTINGER_SSH_HOST }}
