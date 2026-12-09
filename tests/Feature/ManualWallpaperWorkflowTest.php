@@ -76,6 +76,7 @@ class ManualWallpaperWorkflowTest extends TestCase
         $api = app(WallpaperPromptService::class)->composition('2026-10-22', jsonOnly: true);
 
         foreach ([$manual, $api] as $prepared) {
+            $this->assertStringContainsString('カートゥーンアニメ', $prepared['prompt']);
             $input = json_decode(explode('入力データ:', $prepared['prompt'], 2)[1], true, flags: JSON_THROW_ON_ERROR);
             $this->assertSame(array_reverse(array_slice($history, -14)), $input['recent_art_styles']);
         }
@@ -96,7 +97,7 @@ class ManualWallpaperWorkflowTest extends TestCase
             $this->app->instance(KigakuCalendar::class, $calendar);
         }
         $payload = Fixtures::currentPayload();
-        $payload['art_style'] = '木版画。平面的な色面と木目を生かした輪郭。';
+        $payload['art_style'] = 'カートゥーンアニメ。太めの輪郭線とデフォルメした形。';
         $payload['conclusion'] = $payload['title'].' × '.$payload['art_style'];
         $response = $this->post('/wallpapers/proposals/manual-result', $this->submission($payload));
         $wallpaper = Wallpaper::query()->sole();
