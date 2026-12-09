@@ -6,6 +6,29 @@ use PHPUnit\Framework\TestCase;
 
 class HostingerDeploymentWorkflowTest extends TestCase
 {
+    public function test_it_installs_access_rules_before_requiring_secrets_or_syncing_the_application(): void
+    {
+        $workflow = file_get_contents(dirname(__DIR__, 2).'/.github/workflows/deploy.yml');
+        $this->assertIsString($workflow);
+
+        $previous = 0;
+        foreach ([
+            'id: prepare_hostinger',
+            '"$DEPLOY_ARTIFACT/.htaccess" "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/.htaccess"',
+            "test -s '\$DEPLOY_PATH/.htaccess'",
+            "test -s '\$DEPLOY_PATH/.env' || {",
+            'exit 1',
+            'php artisan down',
+            'rsync -az --delete-delay',
+            "--exclude='/.env'",
+            'if: always() && steps.prepare_hostinger.outcome == \'success\'',
+        ] as $step) {
+            $position = strpos($workflow, $step, $previous);
+            $this->assertNotFalse($position, "Missing or out-of-order deployment guard: {$step}");
+            $previous = $position + strlen($step);
+        }
+    }
+
     public function test_it_pins_all_actions_and_keeps_deployment_guards(): void
     {
         $workflow = file_get_contents(dirname(__DIR__, 2).'/.github/workflows/deploy.yml');

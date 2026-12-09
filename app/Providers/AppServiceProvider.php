@@ -23,10 +23,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        RateLimiter::for('login', function (Request $request): Limit {
-            return Limit::perMinute(5)->by(
-                Str::lower((string) $request->input('username')).'|'.$request->ip(),
-            );
+        RateLimiter::for('login', function (Request $request): array {
+            $username = $request->input('username');
+            $name = is_string($username) ? Str::lower($username) : '';
+
+            return [
+                Limit::perMinute(10)->by('ip:'.$request->ip()),
+                Limit::perMinute(5)->by($name.'|'.$request->ip()),
+            ];
         });
     }
 }
