@@ -63,7 +63,8 @@ export default function NotionBackup({ latestRestore }: { latestRestore: Operati
                                     進捗: {operation.processed ?? 0} / {operation.total ?? 0}
                                 </p>
                                 <p>
-                                    復元 {operation.imported ?? 0}・既存 {operation.skipped_existing ?? 0}・必須不足 {operation.skipped_invalid ?? 0}
+                                    復元 {operation.imported ?? 0}・既存 {operation.skipped_existing ?? 0}・入力不備／本文上限{' '}
+                                    {operation.skipped_invalid ?? 0}
                                     ・本文空 {operation.skipped_empty_body ?? 0}
                                 </p>
                                 {operation.error_code && <p className="text-red-600 dark:text-red-400">エラー: {operation.error_code}</p>}

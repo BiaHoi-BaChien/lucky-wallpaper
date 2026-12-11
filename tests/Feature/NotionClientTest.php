@@ -7,12 +7,15 @@ use App\Jobs\ImportNotionPages;
 use App\Jobs\ProcessNotionSync;
 use App\Models\AppSetting;
 use App\Models\SyncRun;
+use App\Models\Wallpaper;
 use App\Services\NotionClient;
 use Illuminate\Bus\PendingBatch;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class NotionClientTest extends TestCase
@@ -51,7 +54,7 @@ class NotionClientTest extends TestCase
         ]);
         $notion = app(NotionClient::class);
 
-        $this->assertFalse($notion->hasWallpaperImage('page-id'));
+        $this->assertFalse($notion->hasWallpaperImage('page-id', '2026-10-21'));
         Http::assertSentCount(1);
         $this->assertSame($page, $notion->getPage('page-id'));
         $this->assertSame([3, 60, 60], $timeouts);
@@ -214,10 +217,82 @@ class NotionClientTest extends TestCase
         $this->assertInstanceOf(PendingBatch::class, $batch);
     }
 
-    public function test_import_job_fails_non_retryable_traversal_limit_without_releasing(): void
+    public function test_restore_finishes_with_a_warning_and_imports_the_corrected_page_after_checkpoint(): void
+    {
+        $start = now()->startOfSecond();
+        $this->travelTo($start);
+        $editedAt = $start->toIso8601String();
+        $limited = $this->notionPage('limited-page', $editedAt);
+        $valid = $this->notionPage('valid-page', $editedAt);
+        $valid['properties']['Date']['date']['start'] = '2026-08-02';
+        $notion = \Mockery::mock(NotionClient::class)->makePartial();
+        $this->app->instance(NotionClient::class, $notion);
+        $notion->shouldReceive('queryDataSource')->once()->with(null, null)
+            ->andReturn(['results' => [$limited, $valid]]);
+        $notion->shouldReceive('getPageBody')->once()->with('limited-page')
+            ->andThrow(new ExternalApiException('notion_block_traversal_limit'));
+        $notion->shouldReceive('getPageBody')->once()->with('valid-page')->andReturn('有効な本文');
+
+        $run = SyncRun::query()->create(['type' => 'notion_import']);
+        (new ProcessNotionSync($run->id))->handle($notion);
+
+        $run->refresh();
+        $this->assertSame('succeeded', $run->status);
+        $this->assertSame(2, $run->processed);
+        $this->assertSame(1, $run->imported);
+        $this->assertSame(1, $run->skipped_invalid);
+        $this->assertCount(1, $run->warnings);
+        $this->assertStringContainsString('limited-page', $run->warnings[0]);
+        $this->assertStringContainsString('読み取り上限', $run->warnings[0]);
+        $this->assertDatabaseHas('wallpapers', ['notion_page_id' => 'valid-page']);
+        $this->assertDatabaseMissing('wallpapers', ['notion_page_id' => 'limited-page']);
+        $this->assertSame($editedAt, AppSetting::read('notion_last_successful_sync_at'));
+
+        $this->travel(10)->minutes();
+        $limited['last_edited_time'] = now()->toIso8601String();
+        $notion->shouldReceive('queryDataSource')->once()->with(null, $start->copy()->subMinute()->toIso8601String())
+            ->andReturn(['results' => [$limited]]);
+        $notion->shouldReceive('getPageBody')->once()->with('limited-page')->andReturn('修正済みの本文');
+        $next = SyncRun::query()->create(['type' => 'notion_import']);
+        (new ProcessNotionSync($next->id))->handle($notion);
+
+        $next->refresh();
+        $this->assertSame('succeeded', $next->status);
+        $this->assertSame(1, $next->imported);
+        $this->assertSame(0, $next->skipped_invalid);
+        $this->assertDatabaseHas('wallpapers', ['notion_page_id' => 'limited-page', 'overview' => '修正済みの本文']);
+    }
+
+    public function test_retried_skip_is_counted_once_and_preserves_other_warnings(): void
+    {
+        $run = SyncRun::query()->create(['type' => 'notion_import', 'warnings' => ['既存の警告']]);
+        $notion = \Mockery::mock(NotionClient::class);
+        $notion->shouldReceive('getPageBody')->once()->with('limited-page')
+            ->andThrow(new ExternalApiException('notion_block_traversal_limit'));
+        $job = new ImportNotionPages($run->id, [['page_id' => 'limited-page', 'target_date' => '2026-08-03']]);
+        $job->handle($notion);
+        $job->handle($notion);
+
+        $run->refresh();
+        $this->assertSame(1, $run->processed);
+        $this->assertSame(1, $run->skipped_invalid);
+        $this->assertCount(2, $run->warnings);
+        $this->assertContains('既存の警告', $run->warnings);
+    }
+
+    public static function integrationErrors(): array
+    {
+        return [
+            'missing permissions' => ['notion_http_403', false],
+            'temporary service failure' => ['notion_temporarily_unavailable', true],
+        ];
+    }
+
+    #[DataProvider('integrationErrors')]
+    public function test_import_job_propagates_integration_errors(string $code, bool $retryable): void
     {
         $run = SyncRun::query()->create(['type' => 'notion_import']);
-        $exception = new ExternalApiException('notion_block_traversal_limit', false);
+        $exception = new ExternalApiException($code, $retryable);
         $notion = \Mockery::mock(NotionClient::class);
         $notion->shouldReceive('getPageBody')
             ->once()
@@ -237,13 +312,14 @@ class NotionClientTest extends TestCase
             $this->assertSame($exception, $caught);
         }
 
-        $job->assertFailedWith($exception)->assertNotReleased();
-        $job->failed($exception);
-
+        if ($retryable) {
+            $job->assertNotFailed();
+        } else {
+            $job->assertFailedWith($exception);
+        }
         $run->refresh();
-        $this->assertSame('failed', $run->status);
-        $this->assertFalse($run->retryable);
-        $this->assertSame('notion_block_traversal_limit', $run->error_code);
+        $this->assertSame(0, $run->processed);
+        $this->assertNull($run->warnings);
     }
 
     public function test_sync_uses_incremental_filter_and_keeps_latest_duplicate_without_fetching_body(): void
@@ -298,6 +374,55 @@ class NotionClientTest extends TestCase
                 && count($job->candidates) === 1;
         });
         Http::assertSentCount(2);
+    }
+
+    public function test_database_failure_does_not_count_as_an_existing_wallpaper(): void
+    {
+        $run = SyncRun::query()->create(['type' => 'notion_import']);
+        $notion = \Mockery::mock(NotionClient::class);
+        $notion->shouldReceive('getPageBody')->once()->with('valid-page')->andReturn('有効な本文');
+        $failure = new QueryException('sqlite', 'insert', [], new \RuntimeException('Test database failure'));
+        Wallpaper::creating(static fn () => throw $failure);
+
+        $job = new ImportNotionPages($run->id, [[
+            'page_id' => 'valid-page', 'target_date' => '2026-08-03', 'price_vnd' => 0, 'title' => '正常',
+        ]]);
+        try {
+            $job->handle($notion);
+            $this->fail('Expected database error.');
+        } catch (QueryException $caught) {
+            $this->assertSame($failure, $caught);
+        }
+        $run->refresh();
+        $this->assertSame(0, $run->skipped_existing);
+        $this->assertSame(0, $run->processed);
+    }
+
+    public function test_import_skips_values_outside_the_database_limits_before_selecting_by_date(): void
+    {
+        $valid = $this->notionPage('valid', '2026-08-01T00:00:00Z');
+        $second = $this->notionPage('second', '2026-08-01T00:00:00Z');
+        $second['properties']['Date']['date']['start'] = '2026-08-02';
+        $invalid = [];
+        foreach ([
+            ['Price.number', -1], ['Price.number', 1.5], ['Price.number', 1e30],
+            ['Date.date.start', '2026-02-30'], ['Date.date.start', '0999-01-01'],
+            ['title.title.0.plain_text', str_repeat('字', 256)],
+        ] as [$key, $value]) {
+            $page = $this->notionPage('bad-page', '2026-08-01T12:00:00Z');
+            data_set($page['properties'], $key, $value);
+            $invalid[] = $page;
+        }
+        $notion = \Mockery::mock(NotionClient::class)->makePartial();
+        $notion->shouldReceive('queryDataSource')->once()->andReturn(['results' => [$valid, ...$invalid, $second]]);
+        Bus::fake();
+        $run = SyncRun::query()->create(['type' => 'notion_import']);
+        (new ProcessNotionSync($run->id))->handle($notion);
+
+        $this->assertSame(count($invalid), $run->refresh()->skipped_invalid);
+        Bus::assertBatched(fn (PendingBatch $batch): bool => $batch->jobs->map(
+            fn (ImportNotionPages $job) => array_column($job->candidates, 'page_id'),
+        )->all() === [['valid'], ['second']]);
     }
 
     private function notionPage(string $id, string $editedAt): array

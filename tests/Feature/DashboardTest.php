@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Models\Wallpaper;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\KigakuFixtures as Fixtures;
 use Tests\TestCase;
@@ -65,6 +66,36 @@ class DashboardTest extends TestCase
             ->where('directionStats.0.prize_total', 20000)->where('directionStats.0.average_prize', 5000)
             ->where('directionStats.0.ticket_result_count', 3)->where('directionStats.0.ticket_total', 12)
             ->where('directionStats.0.prize_per_ticket', 833)->where('directionStats.2.wallpapers', 0));
+    }
+
+    public function test_dashboard_aggregates_imports_across_batches_without_selecting_their_bodies(): void
+    {
+        $start = new \DateTimeImmutable('2025-01-01');
+        $imported = [];
+        for ($day = 0; $day < 205; $day++) {
+            $imported[] = [
+                'target_date' => $start->modify("+{$day} days")->format('Y-m-d'),
+                'source' => 'notion',
+                'overview' => 'Imported page body',
+                'composition' => 'Imported page body',
+                'prize_vnd' => 10,
+            ];
+        }
+        Wallpaper::query()->insert($imported);
+        $this->actingAs(User::factory()->create());
+        DB::enableQueryLog();
+
+        $this->get('/dashboard')->assertInertia(fn (Assert $page) => $page
+            ->where('stats.wallpapers', 205)->where('stats.result_count', 205)
+            ->where('stats.total_prize_vnd', 2050)->where('directionStats.10.wallpapers', 205));
+
+        $queries = collect(DB::getQueryLog())->pluck('query')
+            ->filter(fn (string $sql) => preg_match('/\bfrom\s+["`]?wallpapers\b/i', $sql));
+        $this->assertNotEmpty($queries);
+        foreach ($queries as $sql) {
+            $this->assertDoesNotMatchRegularExpression('/select\s+\*|\b(overview|composition)\b/i', $sql);
+            $this->assertMatchesRegularExpression('/\blimit\s+\d+|\b(count|sum|max)\s*\(/i', $sql);
+        }
     }
 
     public function test_fallback_undetermined_and_legacy_are_separate_groups(): void

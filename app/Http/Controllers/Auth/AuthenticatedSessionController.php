@@ -22,6 +22,9 @@ class AuthenticatedSessionController extends Controller
             return to_route('setup.create');
         }
 
+        // A guest login page starts a new browser history key, including after session expiry.
+        Inertia::clearHistory();
+
         return Inertia::render('auth/login', [
             'status' => $request->session()->get('status'),
         ]);

@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Wallpaper;
 use App\Services\KigakuPolicy;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -18,9 +20,20 @@ class DashboardController extends Controller
                 'prize_total' => 0, 'ticket_result_count' => 0, 'ticket_prize_total' => 0, 'ticket_total' => 0,
             ];
         }
-        $wallpapers = Wallpaper::query()->with('chosenProposal')->get();
+        $wallpapers = DB::table('wallpapers')
+            ->leftJoin('composition_proposals as proposal', function (JoinClause $join): void {
+                $join->on('proposal.id', '=', 'wallpapers.chosen_proposal_id')
+                    ->on('proposal.wallpaper_id', '=', 'wallpapers.id')
+                    ->where('proposal.status', 'approved');
+            })
+            ->select([
+                'wallpapers.id', 'wallpapers.prize_vnd', 'wallpapers.purchase_count',
+                'proposal.calendar_context->kigaku->status as kigaku_status',
+                'proposal.calendar_context->kigaku->primary_direction as primary_direction',
+            ])
+            ->lazyById(200, 'wallpapers.id', 'id');
         foreach ($wallpapers as $wallpaper) {
-            $key = KigakuPolicy::group($wallpaper->kigaku());
+            $key = KigakuPolicy::group(['status' => $wallpaper->kigaku_status, 'primary_direction' => $wallpaper->primary_direction]);
             $rows[$key]['wallpapers']++;
             if ($wallpaper->prize_vnd === null) {
                 continue;
@@ -37,9 +50,9 @@ class DashboardController extends Controller
         return Inertia::render('dashboard', [
             'latestWallpaperDate' => Wallpaper::query()->orderByDesc('target_date')->first(['target_date'])?->target_date->toDateString(),
             'stats' => [
-                'wallpapers' => $wallpapers->count(),
-                'result_count' => $wallpapers->whereNotNull('prize_vnd')->count(),
-                'total_prize_vnd' => $wallpapers->sum('prize_vnd'),
+                'wallpapers' => array_sum(array_column($rows, 'wallpapers')),
+                'result_count' => array_sum(array_column($rows, 'result_count')),
+                'total_prize_vnd' => array_sum(array_column($rows, 'prize_total')),
             ],
             'directionStats' => array_values(array_map(fn (array $row): array => [
                 ...$row,

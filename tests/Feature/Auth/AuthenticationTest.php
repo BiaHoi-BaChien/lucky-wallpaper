@@ -112,4 +112,24 @@ class AuthenticationTest extends TestCase
         $this->assertGuest();
         $response->assertRedirect('/');
     }
+
+    public function test_private_history_is_encrypted_and_logout_clears_it_on_the_login_page(): void
+    {
+        $dashboard = $this->actingAs(User::factory()->create())->get('/dashboard')->assertOk();
+        $this->assertTrue($dashboard->viewData('page')['encryptHistory']);
+
+        $this->withHeaders([
+            'X-Inertia' => 'true',
+            'X-Inertia-Version' => $dashboard->viewData('page')['version'] ?? '',
+        ]);
+        $this->get('/results')->assertOk()
+            ->assertJsonPath('encryptHistory', true)
+            ->assertJsonPath('clearHistory', false);
+
+        $this->followingRedirects()->post('/logout')->assertOk()
+            ->assertJsonPath('component', 'auth/login')
+            ->assertJsonPath('clearHistory', true)
+            ->assertJsonPath('props.auth.user', null);
+        $this->assertGuest();
+    }
 }
