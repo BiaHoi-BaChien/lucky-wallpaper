@@ -12,6 +12,7 @@ use Illuminate\Bus\Batch;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Validator;
 use Throwable;
 
 class ProcessNotionSync implements ShouldQueue
@@ -47,13 +48,12 @@ class ProcessNotionSync implements ShouldQueue
             $page = $notion->queryDataSource($cursor, $editedAfter);
             foreach ($page['results'] ?? [] as $notionPage) {
                 $candidate = $notion->parseCandidate($notionPage);
-                if (
-                    $candidate['page_id'] === ''
-                    || ! is_string($candidate['target_date'])
-                    || preg_match('/^\d{4}-\d{2}-\d{2}$/', $candidate['target_date']) !== 1
-                    || $candidate['price_vnd'] === null
-                    || $candidate['title'] === ''
-                ) {
+                if (Validator::make($candidate, [
+                    'page_id' => ['required', 'string', 'max:255'],
+                    'target_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:1000-01-01'],
+                    'price_vnd' => ['required', 'integer', 'min:0'],
+                    'title' => ['required', 'string', 'max:255'],
+                ])->fails()) {
                     $invalid++;
 
                     continue;
@@ -100,8 +100,8 @@ class ProcessNotionSync implements ShouldQueue
         }
 
         $jobs = array_map(
-            fn (array $chunk) => new ImportNotionPages($this->runId, $chunk),
-            array_chunk($newCandidates, 20),
+            fn (array $candidate) => new ImportNotionPages($this->runId, [$candidate]),
+            $newCandidates,
         );
 
         $runId = $this->runId;

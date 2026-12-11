@@ -48,6 +48,7 @@ class WallpaperDeletionTest extends TestCase
             'image_mime' => null,
             'image_bytes' => null,
             'image_sha256' => null,
+            'notion_image_sha256' => str_repeat('a', 64),
         ]);
         Http::assertNothingSent();
     }

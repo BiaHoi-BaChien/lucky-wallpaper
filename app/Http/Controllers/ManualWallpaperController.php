@@ -156,7 +156,8 @@ class ManualWallpaperController extends Controller
         return [
             'image_disk' => $stored['disk'], 'image_path' => $stored['path'],
             'image_mime' => $stored['mime'], 'image_bytes' => $stored['bytes'],
-            'image_sha256' => $stored['sha256'], 'state' => 'generated',
+            'image_sha256' => $stored['sha256'], 'notion_image_sha256' => null, 'uses_imported_notion_image' => false,
+            'state' => 'generated',
         ];
     }
 

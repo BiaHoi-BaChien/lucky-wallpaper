@@ -121,6 +121,7 @@ class WallpaperDeletionService
             'image_path' => null,
             'image_mime' => null,
             'image_bytes' => null,
+            'notion_image_sha256' => $wallpaper->notion_page_id !== null ? $wallpaper->expectedNotionImageHash() : null,
             'image_sha256' => null,
         ]);
     }

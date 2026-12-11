@@ -17,7 +17,6 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response as HttpResponse;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -62,12 +61,16 @@ class WallpaperController extends Controller
     public function show(Wallpaper $wallpaper, NotionClient $notion): Response
     {
         $localImageAvailable = $this->hasLocalImage($wallpaper);
-        $downloadAvailable = $localImageAvailable || $notion->hasWallpaperImage($wallpaper->notion_page_id);
+        $downloadAvailable = $localImageAvailable || ($wallpaper->canReadNotionImage()
+            && $notion->hasWallpaperImage($wallpaper->notion_page_id, $wallpaper->target_date->toDateString()));
         $downloadUnavailableReason = null;
         if (! $downloadAvailable && $wallpaper->notion_page_id !== null) {
             $downloadUnavailableReason = $notion->isConfigured()
                 ? 'Notionバックアップの画像を確認できませんでした。Notionページの画像ファイルと接続設定を確認してください。'
                 : 'Notionバックアップの画像を確認・ダウンロードするにはNOTION_TOKENの設定が必要です。';
+            if ($notion->isConfigured() && ! $wallpaper->canReadNotionImage()) {
+                $downloadUnavailableReason = ImageService::BACKUP_INTEGRITY_MESSAGE;
+            }
         }
 
         return Inertia::render('wallpapers/show', [
@@ -199,7 +202,7 @@ class WallpaperController extends Controller
                 $wallpaper->target_date->format('Y-m-d').'-lucky-wallpaper.jpg',
                 [
                     'Content-Type' => $wallpaper->image_mime ?: 'image/jpeg',
-                    'Cache-Control' => 'private, max-age=300',
+                    'Cache-Control' => 'private, no-store',
                 ],
                 'inline',
             );
@@ -220,15 +223,14 @@ class WallpaperController extends Controller
             503,
             'Notionバックアップを利用するにはNOTION_TOKENの設定が必要です。',
         );
-        $page = $notion->getPage($wallpaper->notion_page_id);
-        $url = $notion->wallpaperFileUrl($page);
-        abort_if($url === null, 404);
-        $response = Http::timeout(60)->withOptions(['stream' => true])->get($url);
-        abort_unless($response->successful(), 502);
-
+        abort_unless($wallpaper->canReadNotionImage(), 409, ImageService::BACKUP_INTEGRITY_MESSAGE);
         try {
-            $bytes = $images->transcodeToJpeg($images->readLimitedResponse($response));
-        } catch (ExternalApiException) {
+            $page = $notion->getWallpaperPage($wallpaper->notion_page_id, $wallpaper->target_date->toDateString());
+            $url = $notion->wallpaperFileUrl($page);
+            abort_if($url === null, 404);
+            $bytes = $images->transcodeToJpeg($images->downloadNotionImage($url, $wallpaper->expectedNotionImageHash()));
+        } catch (ExternalApiException $exception) {
+            abort_if($exception->errorCode === 'notion_image_integrity_mismatch', 409, ImageService::BACKUP_INTEGRITY_MESSAGE);
             abort(502, 'Notionの画像ファイルを検証できませんでした。');
         }
 

@@ -48,32 +48,52 @@ class SyncWallpaperResultToNotion implements ShouldQueue
             } else {
                 $pageId = (string) $matches[0]['id'];
             }
-            $wallpaper->update(['notion_page_id' => $pageId]);
         }
 
+        $notion->getWallpaperPage($pageId, $targetDate);
+        if ($wallpaper->notion_page_id === null) {
+            $wallpaper->update(['notion_page_id' => $pageId]);
+        }
         $fileUploadId = null;
         $fileName = null;
         $hadLocalImage = $wallpaper->image_path !== null;
+        $archiveHash = $wallpaper->notion_image_sha256;
         if ($hadLocalImage) {
-            $bytes = Storage::disk((string) $wallpaper->image_disk)->get((string) $wallpaper->image_path);
-            $bytes = $images->fitForNotion($bytes);
-            $fileName = basename((string) $wallpaper->image_path);
-            $fileUploadId = $notion->uploadFile($bytes, $fileName);
+            $disk = Storage::disk((string) $wallpaper->image_disk);
+            if ($disk->exists($wallpaper->image_path)) {
+                $localBytes = $disk->get($wallpaper->image_path);
+                if (! is_string($localBytes)
+                    || ($wallpaper->image_sha256 !== null && ! hash_equals($wallpaper->image_sha256, hash('sha256', $localBytes)))) {
+                    throw new ExternalApiException('local_backup_image_integrity_failed');
+                }
+                $bytes = $images->fitForNotion($localBytes);
+                $archiveHash = hash('sha256', $bytes);
+                $fileName = basename($wallpaper->image_path);
+                $fileUploadId = $notion->uploadFile($bytes, $fileName);
+            } elseif ($archiveHash === null) {
+                throw new ExternalApiException('local_backup_image_missing');
+            }
         }
 
-        $notion->updateResult($pageId, (int) $wallpaper->prize_vnd, $fileUploadId, $fileName);
-        $verifiedPage = $notion->getPage($pageId);
+        $notion->updateResult($pageId, $targetDate, (int) $wallpaper->prize_vnd, $fileUploadId, $fileName);
+        $verifiedPage = $notion->getWallpaperPage($pageId, $targetDate);
         $verified = $notion->parseCandidate($verifiedPage);
         if ($verified['target_date'] !== $targetDate || $verified['price_vnd'] !== (int) $wallpaper->prize_vnd) {
             throw new ExternalApiException('notion_verification_failed', true);
         }
-        if ($hadLocalImage && $notion->wallpaperFileUrl($verifiedPage) === null) {
-            throw new ExternalApiException('notion_file_verification_failed', true);
+        if ($hadLocalImage) {
+            $url = $notion->wallpaperFileUrl($verifiedPage);
+            if ($url === null || $archiveHash === null) {
+                throw new ExternalApiException('notion_file_verification_failed', true);
+            }
+            $images->downloadNotionImage($url, $archiveHash);
+            // Commit the verified upload digest before unlinking so a retry can finish an interrupted archive.
+            $wallpaper->update(['notion_image_sha256' => $archiveHash]);
         }
 
         $deleteLocalImage = $hadLocalImage && (bool) config('lucky.image.delete_after_notion_backup');
-        if ($deleteLocalImage) {
-            Storage::disk((string) $wallpaper->image_disk)->delete((string) $wallpaper->image_path);
+        if ($deleteLocalImage && ! Storage::disk((string) $wallpaper->image_disk)->delete((string) $wallpaper->image_path)) {
+            throw new ExternalApiException('local_backup_image_delete_failed', true);
         }
 
         $wallpaper->update([

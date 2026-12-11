@@ -31,6 +31,8 @@ use Illuminate\Support\Carbon;
  * @property string|null $image_mime
  * @property int|null $image_bytes
  * @property string|null $image_sha256
+ * @property string|null $notion_image_sha256
+ * @property bool $uses_imported_notion_image
  * @property string $state
  * @property array<int, string>|null $warnings
  */
@@ -72,6 +74,7 @@ class Wallpaper extends Model
             'prize_vnd' => 'integer',
             'purchase_count' => 'integer',
             'image_bytes' => 'integer',
+            'uses_imported_notion_image' => 'boolean',
             'warnings' => 'array',
             'result_synced_at' => 'datetime',
         ];
@@ -81,6 +84,17 @@ class Wallpaper extends Model
     public function proposals(): HasMany
     {
         return $this->hasMany(CompositionProposal::class);
+    }
+
+    public function expectedNotionImageHash(): ?string
+    {
+        // Older backups retain the local hash, which also identifies uploads that needed no recompression.
+        return $this->notion_image_sha256 ?? $this->image_sha256;
+    }
+
+    public function canReadNotionImage(): bool
+    {
+        return $this->expectedNotionImageHash() !== null || ($this->source === 'notion' && $this->uses_imported_notion_image);
     }
 
     public function compositionDetails(): string

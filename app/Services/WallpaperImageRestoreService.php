@@ -5,7 +5,7 @@ namespace App\Services;
 use App\Exceptions\ExternalApiException;
 use App\Models\SyncRun;
 use App\Models\Wallpaper;
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -34,36 +34,54 @@ class WallpaperImageRestoreService
         if ($wallpaper->notion_page_id === null || $wallpaper->notion_page_id === '') {
             $this->throwImageMissing();
         }
+        if (! $wallpaper->canReadNotionImage()) {
+            throw ValidationException::withMessages(['restoreImage' => ImageService::BACKUP_INTEGRITY_MESSAGE]);
+        }
 
-        $page = $this->notion->getPage($wallpaper->notion_page_id);
+        $page = $this->notion->getWallpaperPage($wallpaper->notion_page_id, $wallpaper->target_date->toDateString());
         $url = $this->notion->wallpaperFileUrl($page);
         if ($url === null) {
             $this->throwImageMissing();
         }
 
-        $response = Http::timeout(60)->withOptions(['stream' => true])->get($url);
-        if ($response->status() === 404) {
-            $this->throwImageMissing();
+        try {
+            $bytes = $this->images->downloadNotionImage($url, $wallpaper->expectedNotionImageHash());
+        } catch (ExternalApiException $exception) {
+            if ($exception->errorCode === 'notion_image_http_404') {
+                $this->throwImageMissing();
+            }
+            if ($exception->errorCode === 'notion_image_integrity_mismatch') {
+                throw ValidationException::withMessages(['restoreImage' => ImageService::BACKUP_INTEGRITY_MESSAGE]);
+            }
+            throw $exception;
         }
-        if (! $response->successful()) {
-            throw new ExternalApiException(
-                'notion_image_http_'.$response->status(),
-                $response->serverError(),
-            );
-        }
-
-        $stored = $this->images->normalizeAndStore(
-            $this->images->readLimitedResponse($response),
-        );
+        $stored = $this->images->normalizeAndStore($bytes);
+        $downloadHash = hash('sha256', $bytes);
 
         try {
-            $wallpaper->update([
-                'image_disk' => $stored['disk'],
-                'image_path' => $stored['path'],
-                'image_mime' => $stored['mime'],
-                'image_bytes' => $stored['bytes'],
-                'image_sha256' => $stored['sha256'],
-            ]);
+            $restored = DB::transaction(function () use ($wallpaper, $stored, $downloadHash): bool {
+                $current = Wallpaper::query()->lockForUpdate()->findOrFail($wallpaper->id);
+                if ($this->hasLocalImage($current)) {
+                    return false;
+                }
+                $this->ensureNoActiveProcesses($current);
+                $expected = $current->expectedNotionImageHash();
+                if ($current->notion_page_id !== $wallpaper->notion_page_id || ! $current->canReadNotionImage()
+                    || ($expected !== null && ! hash_equals($expected, $downloadHash))) {
+                    throw ValidationException::withMessages(['restoreImage' => ImageService::BACKUP_INTEGRITY_MESSAGE]);
+                }
+                $current->update([
+                    'image_disk' => $stored['disk'],
+                    'image_path' => $stored['path'],
+                    'image_mime' => $stored['mime'],
+                    'image_bytes' => $stored['bytes'],
+                    'image_sha256' => $stored['sha256'],
+                    'notion_image_sha256' => $downloadHash,
+                    'uses_imported_notion_image' => false,
+                ]);
+
+                return true;
+            });
         } catch (Throwable $exception) {
             try {
                 Storage::disk($stored['disk'])->delete($stored['path']);
@@ -74,7 +92,11 @@ class WallpaperImageRestoreService
             throw $exception;
         }
 
-        return true;
+        if (! $restored) {
+            Storage::disk($stored['disk'])->delete($stored['path']);
+        }
+
+        return $restored;
     }
 
     private function hasLocalImage(Wallpaper $wallpaper): bool

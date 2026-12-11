@@ -4,11 +4,28 @@ namespace App\Services;
 
 use App\Exceptions\ExternalApiException;
 use Illuminate\Http\Client\Response as ClientResponse;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class ImageService
 {
+    public const BACKUP_INTEGRITY_MESSAGE = '保存時の画像と一致することを確認できません。元の画像をローカルに登録してから、Notionへ再バックアップしてください。';
+
+    public function downloadNotionImage(string $url, ?string $expectedHash): string
+    {
+        $response = Http::timeout(60)->withOptions(['stream' => true])->get($url);
+        if (! $response->successful()) {
+            throw new ExternalApiException('notion_image_http_'.$response->status(), $response->serverError());
+        }
+        $bytes = $this->readLimitedResponse($response);
+        if ($expectedHash !== null && ! hash_equals($expectedHash, hash('sha256', $bytes))) {
+            throw new ExternalApiException('notion_image_integrity_mismatch', false, self::BACKUP_INTEGRITY_MESSAGE);
+        }
+
+        return $bytes;
+    }
+
     public function transcodeToJpeg(string $sourceBytes): string
     {
         $image = $this->decodeSourceImage($sourceBytes, 'invalid_external_image');

@@ -65,6 +65,29 @@ class NotionClient
         return $this->request('get', '/pages/'.$pageId)->json();
     }
 
+    public function getWallpaperPage(string $pageId, string $date): array
+    {
+        $page = $this->getPage($pageId);
+        $this->assertWallpaperPage($page, $pageId, $date);
+
+        return $page;
+    }
+
+    private function assertWallpaperPage(array $page, string $pageId, string $date): void
+    {
+        $canonicalId = static fn (string $id): string => preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iD', $id)
+            ? strtolower(str_replace('-', '', $id)) : strtolower($id);
+        $sourceId = (string) config('lucky.notion.data_source_id');
+        if ($sourceId === '' || $pageId === '' || ($page['object'] ?? null) !== 'page'
+            || $canonicalId((string) ($page['id'] ?? '')) !== $canonicalId($pageId)
+            || data_get($page, 'parent.type') !== 'data_source_id'
+            || $canonicalId((string) data_get($page, 'parent.data_source_id')) !== $canonicalId($sourceId)
+            || ($page['in_trash'] ?? $page['archived'] ?? null) !== false || ($page['archived'] ?? false) !== false
+            || $this->parseCandidate($page)['target_date'] !== $date) {
+            throw new ExternalApiException('notion_wallpaper_page_mismatch');
+        }
+    }
+
     /** @return array<int, array<string, mixed>> */
     public function findPagesByDate(string $date): array
     {
@@ -105,18 +128,19 @@ class NotionClient
 
         $date = data_get($dateProperty, 'date.start');
         $price = $priceProperty['number'] ?? null;
+        $wholePrice = is_numeric($price) ? filter_var($price, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) : false;
         $title = $this->plainText($titleProperty['title'] ?? $titleProperty['rich_text'] ?? []);
 
         return [
             'page_id' => (string) ($page['id'] ?? ''),
             'target_date' => is_string($date) ? substr($date, 0, 10) : null,
-            'price_vnd' => is_numeric($price) ? (int) $price : null,
+            'price_vnd' => $wholePrice === false ? null : $wholePrice,
             'title' => trim($title),
             'last_edited_time' => (string) ($page['last_edited_time'] ?? ''),
         ];
     }
 
-    public function updateResult(string $pageId, int $priceVnd, ?string $fileUploadId = null, ?string $fileName = null): void
+    public function updateResult(string $pageId, string $date, int $priceVnd, ?string $fileUploadId = null, ?string $fileName = null): void
     {
         $properties = [
             config('lucky.notion.property_price') => ['number' => $priceVnd],
@@ -132,7 +156,7 @@ class NotionClient
             ];
         }
 
-        $this->request('patch', '/pages/'.$pageId, ['properties' => $properties]);
+        $this->request('patch', '/pages/'.$pageId, ['properties' => $properties], fn () => $this->getWallpaperPage($pageId, $date));
     }
 
     public function createWallpaperPage(array $wallpaper): string
@@ -205,7 +229,7 @@ class NotionClient
         return ($file['type'] ?? null) === 'file' ? data_get($file, 'file.url') : null;
     }
 
-    public function hasWallpaperImage(?string $pageId): bool
+    public function hasWallpaperImage(?string $pageId, string $date): bool
     {
         if ($pageId === null || $pageId === '' || ! $this->isConfigured()) {
             return false;
@@ -220,7 +244,11 @@ class NotionClient
                 ->get('/pages/'.$pageId);
             $this->ensureSuccess($response);
             $page = $response->json();
-            $url = is_array($page) ? $this->wallpaperFileUrl($page) : null;
+            if (! is_array($page)) {
+                return false;
+            }
+            $this->assertWallpaperPage($page, $pageId, $date);
+            $url = $this->wallpaperFileUrl($page);
 
             return $url !== null && $url !== '';
         } catch (ExternalApiException|ConnectionException $exception) {
@@ -294,10 +322,13 @@ class NotionClient
         ));
     }
 
-    private function request(string $method, string $path, array $data = []): Response
+    private function request(string $method, string $path, array $data = [], ?callable $beforeAttempt = null): Response
     {
         for ($attempt = 0; $attempt < 6; $attempt++) {
             $this->throttle();
+            if ($beforeAttempt !== null) {
+                $beforeAttempt();
+            }
             $response = $method === 'get'
                 ? $this->client()->get($path, $data)
                 : $this->client()->{$method}($path, $data);

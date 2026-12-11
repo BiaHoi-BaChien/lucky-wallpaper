@@ -33,7 +33,7 @@ class ResultController extends Controller
                 'direction_label' => KigakuPolicy::GROUPS[KigakuPolicy::group($wallpaper->kigaku())],
             ],
             'imageAvailable' => $wallpaper !== null && ($localImageAvailable
-                || $notion->hasWallpaperImage($wallpaper->notion_page_id)),
+                || ($wallpaper->canReadNotionImage() && $notion->hasWallpaperImage($wallpaper->notion_page_id, $wallpaper->target_date->toDateString()))),
             'latestRun' => $date === '' || ! $notion->isConfigured() ? null : SyncRun::query()
                 ->where('type', 'notion_result')
                 ->where('wallpaper_id', $wallpaper?->id)

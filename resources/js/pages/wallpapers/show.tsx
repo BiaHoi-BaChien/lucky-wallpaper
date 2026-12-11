@@ -64,6 +64,7 @@ export default function ShowWallpaper({
     const [promptError, setPromptError] = useState<string>();
     const [loading, setLoading] = useState(false);
     const [restoring, setRestoring] = useState(false);
+    const [failedPreviewId, setFailedPreviewId] = useState<number>();
     const imageForm = useForm<{ proposal_id: number | null; prompt_hash: string; image: File | null }>({
         proposal_id: current?.id ?? null,
         prompt_hash: '',
@@ -133,8 +134,15 @@ export default function ShowWallpaper({
                                 <img
                                     src={route('wallpapers.preview', { wallpaper: wallpaper.id })}
                                     alt={wallpaper.target_date + 'の壁紙'}
+                                    onError={() => setFailedPreviewId(wallpaper.id)}
+                                    onLoad={() => setFailedPreviewId(undefined)}
                                     className="mx-auto aspect-[9/16] w-full max-w-sm rounded-md border object-contain"
                                 />
+                                {!localImageAvailable && failedPreviewId === wallpaper.id && (
+                                    <Alert variant="warning">
+                                        Notionの画像を表示できません。「Notionから画像を復元」で詳しい理由を確認できます。
+                                    </Alert>
+                                )}
                                 <Button asChild>
                                     <a href={route('wallpapers.download', { wallpaper: wallpaper.id })}>
                                         <Download aria-hidden="true" />

@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\NotionFixtures;
 use Tests\TestCase;
 
 class WallpaperWorkflowTest extends TestCase
@@ -243,7 +244,7 @@ class WallpaperWorkflowTest extends TestCase
             ->get("/wallpapers/{$wallpaper->id}/preview")
             ->assertOk()
             ->assertHeader('content-type', 'image/jpeg')
-            ->assertHeader('Cache-Control', 'max-age=300, private')
+            ->assertHeader('Cache-Control', 'no-store, private')
             ->assertHeader('content-disposition', 'inline; filename='.$wallpaper->target_date->format('Y-m-d').'-lucky-wallpaper.jpg');
         $this->assertSame('image-bytes', $response->streamedContent());
 
@@ -263,7 +264,7 @@ class WallpaperWorkflowTest extends TestCase
     {
         config(['lucky.notion.token' => 'test']);
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create([
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create([
             'image_disk' => null,
             'image_path' => null,
             'notion_page_id' => 'notion-page-id',
@@ -271,7 +272,7 @@ class WallpaperWorkflowTest extends TestCase
         $fileUrl = 'https://files.example.com/notion-wallpaper.html';
         $script = '<script>window.location="/settings"</script>';
         Http::fake([
-            'api.notion.com/v1/pages/notion-page-id' => Http::response($this->notionPage($fileUrl)),
+            'api.notion.com/v1/pages/notion-page-id' => Http::response(NotionFixtures::page('notion-page-id', $wallpaper->target_date->toDateString(), $fileUrl)),
             $fileUrl => Http::response($script, 200, ['Content-Type' => 'text/html; charset=utf-8']),
         ]);
 
@@ -286,14 +287,14 @@ class WallpaperWorkflowTest extends TestCase
     {
         config(['lucky.notion.token' => 'test']);
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create([
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create([
             'image_disk' => null,
             'image_path' => null,
             'notion_page_id' => 'notion-page-id',
         ]);
         $fileUrl = 'https://files.example.com/notion-wallpaper.png';
         Http::fake([
-            'api.notion.com/v1/pages/notion-page-id' => Http::response($this->notionPage($fileUrl)),
+            'api.notion.com/v1/pages/notion-page-id' => Http::response(NotionFixtures::page('notion-page-id', $wallpaper->target_date->toDateString(), $fileUrl)),
             $fileUrl => Http::response($this->pngBytes(), 200, ['Content-Type' => 'text/html']),
         ]);
 
@@ -313,14 +314,14 @@ class WallpaperWorkflowTest extends TestCase
     {
         config(['lucky.notion.token' => 'test']);
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create([
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create([
             'image_disk' => null,
             'image_path' => null,
             'notion_page_id' => 'notion-page-id',
         ]);
         $fileUrl = 'https://files.example.com/notion-wallpaper.png';
         Http::fake([
-            'api.notion.com/v1/pages/notion-page-id' => Http::response($this->notionPage($fileUrl)),
+            'api.notion.com/v1/pages/notion-page-id' => Http::response(NotionFixtures::page('notion-page-id', $wallpaper->target_date->toDateString(), $fileUrl)),
             $fileUrl => Http::response($this->pngBytes(), 200, ['Content-Type' => 'image/png']),
         ]);
 
@@ -339,7 +340,7 @@ class WallpaperWorkflowTest extends TestCase
     {
         config(['lucky.notion.token' => 'test']);
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create([
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create([
             'image_disk' => null,
             'image_path' => null,
             'notion_page_id' => 'notion-page-id',
@@ -348,7 +349,7 @@ class WallpaperWorkflowTest extends TestCase
         $png = $this->pngBytes();
         config(['lucky.notion.max_download_bytes' => strlen($png) - 1]);
         Http::fake([
-            'api.notion.com/v1/pages/notion-page-id' => Http::response($this->notionPage($fileUrl)),
+            'api.notion.com/v1/pages/notion-page-id' => Http::response(NotionFixtures::page('notion-page-id', $wallpaper->target_date->toDateString(), $fileUrl)),
             $fileUrl => Http::response($png, 200, ['Content-Type' => 'image/png']),
         ]);
 
@@ -364,14 +365,14 @@ class WallpaperWorkflowTest extends TestCase
             'lucky.notion.max_download_bytes' => 100,
         ]);
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create([
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create([
             'image_disk' => null,
             'image_path' => null,
             'notion_page_id' => 'notion-page-id',
         ]);
         $fileUrl = 'https://files.example.com/notion-wallpaper.png';
         Http::fake([
-            'api.notion.com/v1/pages/notion-page-id' => Http::response($this->notionPage($fileUrl)),
+            'api.notion.com/v1/pages/notion-page-id' => Http::response(NotionFixtures::page('notion-page-id', $wallpaper->target_date->toDateString(), $fileUrl)),
             $fileUrl => Http::response(
                 $this->pngBytes(),
                 200,
@@ -389,14 +390,14 @@ class WallpaperWorkflowTest extends TestCase
         config(['lucky.notion.token' => 'test']);
         Storage::fake('local');
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create([
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create([
             'image_disk' => 'local',
             'image_path' => 'wallpapers/missing.jpg',
             'notion_page_id' => 'notion-page-id',
         ]);
         Http::preventStrayRequests();
         Http::fake([
-            'api.notion.com/v1/pages/notion-page-id' => Http::response($this->notionPage('https://files.example.com/wallpaper.jpg')),
+            'api.notion.com/v1/pages/notion-page-id' => Http::response(NotionFixtures::page('notion-page-id', $wallpaper->target_date->toDateString(), 'https://files.example.com/wallpaper.jpg')),
         ]);
 
         $this->actingAs($user)->get("/wallpapers/{$wallpaper->id}")
@@ -417,7 +418,7 @@ class WallpaperWorkflowTest extends TestCase
         config(['lucky.notion.token' => 'test']);
         Http::preventStrayRequests();
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create([
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create([
             'source' => 'notion',
             'state' => 'imported',
             'composition' => '画像のないNotionページから取り込んだ構図の説明',
@@ -452,7 +453,7 @@ class WallpaperWorkflowTest extends TestCase
         config(['lucky.notion.token' => 'test']);
         Http::preventStrayRequests();
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create(['notion_page_id' => 'notion-page-id']);
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create(['notion_page_id' => 'notion-page-id']);
         Http::fake([
             'api.notion.com/v1/pages/notion-page-id' => function (Request $request, array $options) use ($status) {
                 $this->assertSame(3, $options['timeout']);
@@ -488,7 +489,7 @@ class WallpaperWorkflowTest extends TestCase
         config(['lucky.notion.token' => 'test']);
         Http::preventStrayRequests();
         $user = User::factory()->create();
-        $wallpaper = Wallpaper::factory()->create(['notion_page_id' => 'notion-page-id']);
+        $wallpaper = Wallpaper::factory()->state(['source' => 'notion', 'uses_imported_notion_image' => true])->create(['notion_page_id' => 'notion-page-id']);
         Http::fake(['api.notion.com/v1/pages/notion-page-id' => Http::failedConnection()]);
 
         $this->actingAs($user)->get("/wallpapers/{$wallpaper->id}")
@@ -518,20 +519,6 @@ class WallpaperWorkflowTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('imageAvailable', false));
 
         Http::assertNothingSent();
-    }
-
-    private function notionPage(string $fileUrl): array
-    {
-        return [
-            'properties' => [
-                config('lucky.notion.property_wallpaper') => [
-                    'files' => [[
-                        'type' => 'file',
-                        'file' => ['url' => $fileUrl],
-                    ]],
-                ],
-            ],
-        ];
     }
 
     private function pngBytes(): string
