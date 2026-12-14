@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ExternalApiException;
+use App\Exceptions\NotionSyncYield;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -20,15 +21,6 @@ class NotionClient
 
     public function queryDataSource(?string $cursor = null, ?string $editedAfter = null, ?string $date = null): array
     {
-        $body = [
-            'page_size' => 100,
-            'sorts' => [['timestamp' => 'last_edited_time', 'direction' => 'ascending']],
-        ];
-
-        if ($cursor !== null) {
-            $body['start_cursor'] = $cursor;
-        }
-
         $filters = [];
         if ($editedAfter !== null) {
             $filters[] = [
@@ -42,6 +34,29 @@ class NotionClient
                 'date' => ['equals' => $date],
             ];
         }
+
+        return $this->queryCandidates($cursor, $filters, $date === null);
+    }
+
+    public function queryRestoreRange(?string $cursor, string $dateFrom, string $dateTo): array
+    {
+        $property = config('lucky.notion.property_date');
+
+        return $this->queryCandidates($cursor, [
+            ['property' => $property, 'date' => ['on_or_after' => $dateFrom]],
+            ['property' => $property, 'date' => ['on_or_before' => $dateTo]],
+        ], true);
+    }
+
+    private function queryCandidates(?string $cursor, array $filters, bool $restore): array
+    {
+        $body = [
+            'page_size' => 100,
+            'sorts' => [['timestamp' => 'last_edited_time', 'direction' => 'ascending']],
+        ];
+        if ($cursor !== null) {
+            $body['start_cursor'] = $cursor;
+        }
         if (count($filters) === 1) {
             $body['filter'] = $filters[0];
         } elseif ($filters !== []) {
@@ -49,7 +64,7 @@ class NotionClient
         }
 
         $path = '/data_sources/'.config('lucky.notion.data_source_id').'/query';
-        $propertyIds = $this->candidatePropertyIds();
+        $propertyIds = $this->candidatePropertyIds($restore);
         if ($propertyIds !== []) {
             $path .= '?'.implode('&', array_map(
                 fn (string $id): string => 'filter_properties='.rawurlencode($id),
@@ -57,7 +72,7 @@ class NotionClient
             ));
         }
 
-        return $this->request('post', $path, $body)->json();
+        return $this->request('post', $path, $body, restore: $restore)->json();
     }
 
     public function getPage(string $pageId): array
@@ -107,16 +122,55 @@ class NotionClient
         return $matches;
     }
 
-    public function getPageBody(string $pageId): string
+    public function getPageBody(string $pageId, ?NotionSyncTraversalBudget $syncBudget = null): string
     {
-        $budget = [
-            'blocks' => 0,
-            'pages' => 0,
-            'bytes' => 0,
+        $state = $syncBudget?->resume($pageId) ?? [
+            'page_id' => $pageId,
+            'pending' => [[$pageId, 0, null]],
             'visited' => [],
+            'lines' => [],
+            'blocks' => 0,
+            'bytes' => 0,
         ];
 
-        return trim($this->getBlockText($pageId, 0, $budget));
+        // A stack of text and [block ID, depth, cursor] requests preserves
+        // depth-first order across deliveries without storing API responses.
+        while ($state['pending'] !== []) {
+            $step = array_pop($state['pending']);
+            if (is_string($step)) {
+                $state['lines'][] = $step;
+
+                continue;
+            }
+            [$id, $depth, $cursor] = $step;
+            $key = hash('sha256', $id."\0".$cursor);
+            if (isset($state['visited'][$key])
+                || count($state['visited']) >= max(1, (int) config('lucky.notion.max_block_pages'))
+                || $depth > max(0, (int) config('lucky.notion.max_block_depth'))) {
+                throw new ExternalApiException('notion_block_traversal_limit');
+            }
+
+            $query = ['page_size' => 100];
+            if ($cursor !== null) {
+                $query['start_cursor'] = $cursor;
+            }
+            try {
+                $syncBudget?->consumePage();
+                $response = $this->request('get', '/blocks/'.$id.'/children', $query, restore: $syncBudget !== null);
+            } catch (NotionSyncYield|ConnectionException|ExternalApiException $exception) {
+                if (! $exception instanceof ExternalApiException || $exception->retryable) {
+                    $state['pending'][] = $step;
+                    $syncBudget?->suspend($state);
+                }
+
+                throw $exception;
+            }
+
+            $state['visited'][$key] = true;
+            $this->scheduleBlocks($state, $response, $id, $depth, $syncBudget);
+        }
+
+        return trim(implode("\n", $state['lines']));
     }
 
     public function parseCandidate(array $page): array
@@ -258,60 +312,59 @@ class NotionClient
         }
     }
 
-    /**
-     * @param  array{blocks: int, pages: int, bytes: int, visited: array<string, true>}  $budget
-     */
-    private function getBlockText(string $blockId, int $depth, array &$budget): string
-    {
-        $maxDepth = max(0, (int) config('lucky.notion.max_block_depth'));
-        if ($depth > $maxDepth || isset($budget['visited'][$blockId])) {
-            throw new ExternalApiException('notion_block_traversal_limit', false);
+    private function scheduleBlocks(
+        array &$state,
+        Response $response,
+        string $id,
+        int $depth,
+        ?NotionSyncTraversalBudget $syncBudget,
+    ): void {
+        $blocks = $response->json('results', []);
+        if (! is_array($blocks) || count($blocks) > 100) {
+            throw new ExternalApiException('notion_block_traversal_limit');
         }
-        $budget['visited'][$blockId] = true;
-
-        $cursor = null;
-        $lines = [];
-
-        do {
-            $budget['pages']++;
-            if ($budget['pages'] > max(1, (int) config('lucky.notion.max_block_pages'))) {
-                throw new ExternalApiException('notion_block_traversal_limit', false);
-            }
-
-            $query = ['page_size' => 100];
-            if ($cursor !== null) {
-                $query['start_cursor'] = $cursor;
-            }
-
-            $response = $this->request('get', '/blocks/'.$blockId.'/children', $query);
-            foreach ($response->json('results', []) as $block) {
-                $budget['blocks']++;
-                if ($budget['blocks'] > max(1, (int) config('lucky.notion.max_blocks'))) {
-                    throw new ExternalApiException('notion_block_traversal_limit', false);
-                }
-
-                $type = $block['type'] ?? null;
-                if (is_string($type)) {
-                    $text = $this->plainText(data_get($block, $type.'.rich_text', []));
-                    if ($text !== '') {
-                        $budget['bytes'] += strlen($text) + ($budget['bytes'] === 0 ? 0 : 1);
-                        if ($budget['bytes'] > max(1, (int) config('lucky.notion.max_page_body_bytes'))) {
-                            throw new ExternalApiException('notion_block_traversal_limit', false);
-                        }
-                        $lines[] = $text;
+        $state['blocks'] += count($blocks);
+        $maxBytes = max(1, (int) config('lucky.notion.max_page_body_bytes'));
+        $previousBytes = $state['bytes'];
+        $steps = [];
+        foreach ($blocks as $block) {
+            $type = $block['type'] ?? null;
+            if (is_string($type)) {
+                $text = $this->plainText(data_get($block, $type.'.rich_text', []));
+                if ($text !== '') {
+                    $state['bytes'] += strlen($text) + ($state['bytes'] === 0 ? 0 : 1);
+                    if ($state['bytes'] > $maxBytes) {
+                        break;
                     }
-                }
-                if (($block['has_children'] ?? false) === true && isset($block['id'])) {
-                    $childText = $this->getBlockText((string) $block['id'], $depth + 1, $budget);
-                    if ($childText !== '') {
-                        $lines[] = $childText;
-                    }
+                    $steps[] = $text;
                 }
             }
+            if (($block['has_children'] ?? false) === true) {
+                $child = $block['id'] ?? null;
+                if (! is_string($child) || $child === '' || strlen($child) > 255) {
+                    $syncBudget?->consumeContent(count($blocks), $state['bytes'] - $previousBytes);
+                    throw new ExternalApiException('notion_block_traversal_limit');
+                }
+                $steps[] = [$child, $depth + 1, null];
+            }
+        }
+
+        // Even a page skipped with a warning consumes the shared run budget.
+        $syncBudget?->consumeContent(count($blocks), $state['bytes'] - $previousBytes);
+        if ($state['blocks'] > max(1, (int) config('lucky.notion.max_blocks')) || $state['bytes'] > $maxBytes) {
+            throw new ExternalApiException('notion_block_traversal_limit');
+        }
+
+        if ($response->json('has_more') === true) {
             $cursor = $response->json('next_cursor');
-        } while ($response->json('has_more') === true && is_string($cursor));
-
-        return implode("\n", $lines);
+            if (! is_string($cursor) || trim($cursor) === '' || strlen($cursor) > 2048) {
+                throw new ExternalApiException('notion_block_traversal_limit');
+            }
+            $state['pending'][] = [$id, $depth, $cursor];
+        }
+        foreach (array_reverse($steps) as $step) {
+            $state['pending'][] = $step;
+        }
     }
 
     private function plainText(array $richText): string
@@ -322,23 +375,31 @@ class NotionClient
         ));
     }
 
-    private function request(string $method, string $path, array $data = [], ?callable $beforeAttempt = null): Response
+    private function request(string $method, string $path, array $data = [], ?callable $beforeAttempt = null, bool $restore = false): Response
     {
-        for ($attempt = 0; $attempt < 6; $attempt++) {
+        // Restore retries belong to the queue so each HTTP attempt is charged.
+        $attempts = $restore ? 1 : 6;
+        for ($attempt = 0; $attempt < $attempts; $attempt++) {
             $this->throttle();
             if ($beforeAttempt !== null) {
                 $beforeAttempt();
             }
-            $response = $method === 'get'
-                ? $this->client()->get($path, $data)
-                : $this->client()->{$method}($path, $data);
+            $client = $this->client();
+            if ($restore) {
+                $client->connectTimeout(5)->timeout(12)->withoutRedirecting();
+            }
+            $response = $client->{$method}($path, $data);
 
             if ($response->successful()) {
                 return $response;
             }
 
             if ($response->status() === 429 || $response->serverError()) {
-                if ($attempt === 5) {
+                if ($restore && $response->status() === 429) {
+                    throw new ExternalApiException('notion_temporarily_unavailable', true,
+                        retryAfter: min(300, max(5, (int) $response->header('Retry-After'))));
+                }
+                if ($attempt === $attempts - 1) {
                     break;
                 }
                 $retryAfter = max(1, (int) $response->header('Retry-After'));
@@ -368,13 +429,13 @@ class NotionClient
     }
 
     /** @return array<int, string> */
-    private function candidatePropertyIds(): array
+    private function candidatePropertyIds(bool $restore): array
     {
         if ($this->candidatePropertyIds !== null) {
             return $this->candidatePropertyIds;
         }
 
-        $schema = $this->request('get', '/data_sources/'.config('lucky.notion.data_source_id'))->json('properties', []);
+        $schema = $this->request('get', '/data_sources/'.config('lucky.notion.data_source_id'), restore: $restore)->json('properties', []);
         $wanted = [
             config('lucky.notion.property_date'),
             config('lucky.notion.property_price'),
