@@ -12,6 +12,7 @@ use App\Models\Wallpaper;
 use App\Services\ImageService;
 use App\Services\KigakuPolicy;
 use App\Services\NotionClient;
+use App\Services\NotionSyncTraversalBudget;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
@@ -144,7 +145,8 @@ class NotionBackupTest extends TestCase
         $restoredDate = '2026-10-23';
         $restore = SyncRun::query()->create(['type' => 'notion_import']);
         $reader = Mockery::mock(NotionClient::class);
-        $reader->shouldReceive('getPageBody')->once()->with('restore-page')->andReturn($body);
+        $reader->shouldReceive('getPageBody')->once()
+            ->with('restore-page', Mockery::type(NotionSyncTraversalBudget::class))->andReturn($body);
         (new ImportNotionPages($restore->id, [[
             'target_date' => $restoredDate, 'page_id' => 'restore-page', 'title' => '復元した壁紙', 'price_vnd' => 1000,
         ]]))->handle($reader);

@@ -9,6 +9,7 @@ use App\Models\AppSetting;
 use App\Models\SyncRun;
 use App\Models\Wallpaper;
 use App\Services\NotionClient;
+use App\Services\NotionSyncTraversalBudget;
 use Illuminate\Bus\PendingBatch;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -196,6 +197,43 @@ class NotionClientTest extends TestCase
         app(NotionClient::class)->getPageBody('page');
     }
 
+    public function test_sync_traversal_budget_is_shared_across_page_bodies(): void
+    {
+        config([
+            'lucky.notion.token' => 'test',
+            'lucky.notion.max_sync_block_pages' => 1,
+        ]);
+        Http::fake([
+            'api.notion.com/v1/blocks/page-one/children*' => Http::response([
+                'results' => [[
+                    'id' => 'block',
+                    'type' => 'paragraph',
+                    'has_children' => false,
+                    'paragraph' => ['rich_text' => [['plain_text' => '本文']]],
+                ]],
+                'has_more' => false,
+                'next_cursor' => null,
+            ]),
+            'api.notion.com/v1/blocks/page-two/children*' => Http::response([
+                'results' => [],
+                'has_more' => false,
+                'next_cursor' => null,
+            ]),
+        ]);
+        $notion = app(NotionClient::class);
+        $budget = NotionSyncTraversalBudget::fromConfig();
+
+        $this->assertSame('本文', $notion->getPageBody('page-one', $budget));
+        try {
+            $notion->getPageBody('page-two', $budget);
+            $this->fail('A second page body must not receive a fresh synchronization budget.');
+        } catch (ExternalApiException $exception) {
+            $this->assertSame('notion_sync_limit_exceeded', $exception->errorCode);
+            $this->assertFalse($exception->retryable);
+        }
+        Http::assertSentCount(1);
+    }
+
     public function test_operation_table_accepts_retryable_failure_state(): void
     {
         $run = SyncRun::query()->create([
@@ -229,9 +267,11 @@ class NotionClientTest extends TestCase
         $this->app->instance(NotionClient::class, $notion);
         $notion->shouldReceive('queryDataSource')->once()->with(null, null)
             ->andReturn(['results' => [$limited, $valid]]);
-        $notion->shouldReceive('getPageBody')->once()->with('limited-page')
+        $notion->shouldReceive('getPageBody')->once()
+            ->with('limited-page', \Mockery::type(NotionSyncTraversalBudget::class))
             ->andThrow(new ExternalApiException('notion_block_traversal_limit'));
-        $notion->shouldReceive('getPageBody')->once()->with('valid-page')->andReturn('有効な本文');
+        $notion->shouldReceive('getPageBody')->once()
+            ->with('valid-page', \Mockery::type(NotionSyncTraversalBudget::class))->andReturn('有効な本文');
 
         $run = SyncRun::query()->create(['type' => 'notion_import']);
         (new ProcessNotionSync($run->id))->handle($notion);
@@ -252,7 +292,8 @@ class NotionClientTest extends TestCase
         $limited['last_edited_time'] = now()->toIso8601String();
         $notion->shouldReceive('queryDataSource')->once()->with(null, $start->copy()->subMinute()->toIso8601String())
             ->andReturn(['results' => [$limited]]);
-        $notion->shouldReceive('getPageBody')->once()->with('limited-page')->andReturn('修正済みの本文');
+        $notion->shouldReceive('getPageBody')->once()
+            ->with('limited-page', \Mockery::type(NotionSyncTraversalBudget::class))->andReturn('修正済みの本文');
         $next = SyncRun::query()->create(['type' => 'notion_import']);
         (new ProcessNotionSync($next->id))->handle($notion);
 
@@ -267,7 +308,8 @@ class NotionClientTest extends TestCase
     {
         $run = SyncRun::query()->create(['type' => 'notion_import', 'warnings' => ['既存の警告']]);
         $notion = \Mockery::mock(NotionClient::class);
-        $notion->shouldReceive('getPageBody')->once()->with('limited-page')
+        $notion->shouldReceive('getPageBody')->once()
+            ->with('limited-page', \Mockery::type(NotionSyncTraversalBudget::class))
             ->andThrow(new ExternalApiException('notion_block_traversal_limit'));
         $job = new ImportNotionPages($run->id, [['page_id' => 'limited-page', 'target_date' => '2026-08-03']]);
         $job->handle($notion);
@@ -296,7 +338,7 @@ class NotionClientTest extends TestCase
         $notion = \Mockery::mock(NotionClient::class);
         $notion->shouldReceive('getPageBody')
             ->once()
-            ->with('page-id')
+            ->with('page-id', \Mockery::type(NotionSyncTraversalBudget::class))
             ->andThrow($exception);
         $job = (new ImportNotionPages($run->id, [[
             'page_id' => 'page-id',
@@ -380,7 +422,8 @@ class NotionClientTest extends TestCase
     {
         $run = SyncRun::query()->create(['type' => 'notion_import']);
         $notion = \Mockery::mock(NotionClient::class);
-        $notion->shouldReceive('getPageBody')->once()->with('valid-page')->andReturn('有効な本文');
+        $notion->shouldReceive('getPageBody')->once()
+            ->with('valid-page', \Mockery::type(NotionSyncTraversalBudget::class))->andReturn('有効な本文');
         $failure = new QueryException('sqlite', 'insert', [], new \RuntimeException('Test database failure'));
         Wallpaper::creating(static fn () => throw $failure);
 
@@ -398,7 +441,7 @@ class NotionClientTest extends TestCase
         $this->assertSame(0, $run->processed);
     }
 
-    public function test_import_skips_values_outside_the_database_limits_before_selecting_by_date(): void
+    public function test_import_skips_invalid_values_and_queues_one_bounded_job(): void
     {
         $valid = $this->notionPage('valid', '2026-08-01T00:00:00Z');
         $second = $this->notionPage('second', '2026-08-01T00:00:00Z');
@@ -420,9 +463,73 @@ class NotionClientTest extends TestCase
         (new ProcessNotionSync($run->id))->handle($notion);
 
         $this->assertSame(count($invalid), $run->refresh()->skipped_invalid);
-        Bus::assertBatched(fn (PendingBatch $batch): bool => $batch->jobs->map(
-            fn (ImportNotionPages $job) => array_column($job->candidates, 'page_id'),
-        )->all() === [['valid'], ['second']]);
+        Bus::assertBatched(function (PendingBatch $batch): bool {
+            $job = $batch->jobs->sole();
+
+            return $job instanceof ImportNotionPages
+                && array_column($job->candidates, 'page_id') === ['valid', 'second'];
+        });
+    }
+
+    public function test_restore_fails_closed_at_the_query_page_limit(): void
+    {
+        config(['lucky.notion.max_sync_query_pages' => 2]);
+        $notion = \Mockery::mock(NotionClient::class)->makePartial();
+        $notion->shouldReceive('queryDataSource')->once()->with(null, null)->andReturn([
+            'results' => [], 'has_more' => true, 'next_cursor' => 'second-page',
+        ]);
+        $notion->shouldReceive('queryDataSource')->once()->with('second-page', null)->andReturn([
+            'results' => [], 'has_more' => true, 'next_cursor' => 'third-page',
+        ]);
+        Bus::fake();
+        $run = SyncRun::query()->create(['type' => 'notion_import']);
+
+        (new ProcessNotionSync($run->id))->handle($notion);
+
+        $run->refresh();
+        $this->assertSame('failed', $run->status);
+        $this->assertSame('notion_sync_limit_exceeded', $run->error_code);
+        $this->assertFalse($run->retryable);
+        Bus::assertBatchCount(0);
+    }
+
+    public function test_restore_fails_closed_when_a_cursor_repeats(): void
+    {
+        $notion = \Mockery::mock(NotionClient::class)->makePartial();
+        $notion->shouldReceive('queryDataSource')->once()->with(null, null)->andReturn([
+            'results' => [], 'has_more' => true, 'next_cursor' => 'repeated',
+        ]);
+        $notion->shouldReceive('queryDataSource')->once()->with('repeated', null)->andReturn([
+            'results' => [], 'has_more' => true, 'next_cursor' => 'repeated',
+        ]);
+        Bus::fake();
+        $run = SyncRun::query()->create(['type' => 'notion_import']);
+
+        (new ProcessNotionSync($run->id))->handle($notion);
+
+        $this->assertSame('failed', $run->refresh()->status);
+        $this->assertSame('notion_sync_limit_exceeded', $run->error_code);
+        Bus::assertBatchCount(0);
+    }
+
+    public function test_restore_fails_closed_above_the_unique_candidate_limit(): void
+    {
+        config(['lucky.notion.max_sync_candidates' => 1]);
+        $first = $this->notionPage('first', '2026-08-01T00:00:00Z');
+        $second = $this->notionPage('second', '2026-08-01T00:00:00Z');
+        $second['properties']['Date']['date']['start'] = '2026-08-02';
+        $notion = \Mockery::mock(NotionClient::class)->makePartial();
+        $notion->shouldReceive('queryDataSource')->once()->with(null, null)->andReturn([
+            'results' => [$first, $second], 'has_more' => false, 'next_cursor' => null,
+        ]);
+        Bus::fake();
+        $run = SyncRun::query()->create(['type' => 'notion_import']);
+
+        (new ProcessNotionSync($run->id))->handle($notion);
+
+        $this->assertSame('failed', $run->refresh()->status);
+        $this->assertSame('notion_sync_limit_exceeded', $run->error_code);
+        Bus::assertBatchCount(0);
     }
 
     private function notionPage(string $id, string $editedAt): array

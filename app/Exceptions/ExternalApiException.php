@@ -10,6 +10,7 @@ class ExternalApiException extends RuntimeException
         public readonly string $errorCode,
         public readonly bool $retryable = false,
         string $message = 'External API request failed.',
+        public readonly ?int $retryAfter = null,
     ) {
         parent::__construct($message);
     }
