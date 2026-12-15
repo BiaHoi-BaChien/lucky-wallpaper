@@ -57,7 +57,7 @@ class ManualWallpaperWorkflowTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_manual_and_api_prompts_use_the_latest_fourteen_non_empty_prior_art_styles(): void
+    public function test_manual_and_api_prompts_include_art_style_examples_and_recent_history(): void
     {
         $history = [];
         foreach (range(1, 16) as $day) {
@@ -75,8 +75,14 @@ class ManualWallpaperWorkflowTest extends TestCase
         $manual = $this->getJson('/wallpapers/proposals/manual-prompt?target_date=2026-10-22')->assertOk()->json();
         $api = app(WallpaperPromptService::class)->composition('2026-10-22', jsonOnly: true);
 
+        $examples = [
+            'カートゥーンアニメ', '北斎風の浮世絵', '山下清風の切り絵', '映画ポスター風',
+            '大理石彫刻', '木彫', 'ブロンズ彫刻', '氷の彫刻', '浮き彫り',
+        ];
         foreach ([$manual, $api] as $prepared) {
-            $this->assertStringContainsString('カートゥーンアニメ', $prepared['prompt']);
+            foreach ($examples as $style) {
+                $this->assertStringContainsString($style, $prepared['prompt']);
+            }
             $input = json_decode(explode('入力データ:', $prepared['prompt'], 2)[1], true, flags: JSON_THROW_ON_ERROR);
             $this->assertSame(array_reverse(array_slice($history, -14)), $input['recent_art_styles']);
         }
