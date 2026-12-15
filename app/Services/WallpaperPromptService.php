@@ -34,6 +34,7 @@ class WallpaperPromptService
         $prettyInput = json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
         $schema = json_encode(KigakuPolicy::schema(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR);
         $version = KigakuPolicy::VERSION;
+        $lightAndMovement = $this->lightAndMovement($judgement);
         $task = $jsonOnly
             ? 'アプリが確定した吉方位と配置を使い、象意に基づく構図1案をJSONオブジェクトのみで返してください。画像生成・ファイル作成・リンクの出力は不要です。画像はアプリがこのJSONから別途生成します。'
             : <<<'TASK'
@@ -74,6 +75,11 @@ DELIVERY;
 - title、art_style、overview、composition、color_wu_xingには描画に必要な内容を書き、解釈と採用理由はsymbolismとkigakuにまとめてください。必要なモチーフを説明欄だけに書かないでください。
 - titleとart_styleは各255文字以内、conclusionは「構図名 × 画風」の1行にしてください。
 
+光を受け止める構図:
+- 主役中心の座標と上部30%の余白を守り、主役の形や動きで光を受け止める瞬間を描いてください。背景の明暗を抑え、主役と遠景に奥行きをつけてください。
+{$lightAndMovement}
+- 向きと上昇の流れはcompositionに、自然光の向きと光が当たる部分はcolor_wu_xingに具体的に書き、画像に反映してください。縁起の解釈はsymbolismに限り、fixed_kigakuの判定理由やJSONの項目は変えないでください。
+
 画風と表現:
 - recent_art_stylesは対象日より前の登録済み壁紙のうち、画風がある直近14件（日付の新しい順）です。画風の重複を避けるためだけに使用し、当選実績や吉方位の判定には使わないでください。
 - 最近使われていない画風・技法を最優先で選び、recent_art_stylesとprevious_same_day_proposalsにある画風・技法の繰り返しを避けてください。画風名の言い換えや色・光・質感だけの変更は別の画風とみなしません。候補がいずれも使用済みの場合は、最後の使用日が古い画風を優先してください。
@@ -112,6 +118,38 @@ PROMPT;
             'context_hash' => $inputHash,
             'filename' => 'wallpaper-creation-'.$targetDate.'.txt',
         ];
+    }
+
+    private function lightAndMovement(array $judgement): string
+    {
+        $direction = $judgement['primary_direction'];
+        $lines = [match ($direction) {
+            'southeast' => '右下から画面の内側へ伸びる流れを作り、左上からの柔らかな自然光を受けてください。',
+            'east', 'northeast' => '右側の主役から左上へ、画面の内側に視線を導いてください。',
+            'west', 'northwest', 'southwest' => '左側の主役から右上へ、画面の内側に視線を導いてください。',
+            default => '中心軸に沿って上へ視線を導き、主役の上向きの面に自然光を集めてください。',
+        }];
+
+        if ($judgement['direction_star'] === 7) {
+            $lines[] = match ($direction) {
+                'southeast' => '白い花一輪を優先し、細い茎を右下から内へしならせ、器のように上を向く花弁に銀白の光を透かしてください。主役中心は花の中心です。',
+                'east' => '水辺の鳥を優先し、一羽のカワセミが水面から斜め左上へ飛び立ち、翼に朝の光を受ける瞬間を描いてください。カワセミのmotif名は「水辺の鳥」です。',
+                default => '白い花なら上に開いた花弁に、水辺の鳥なら飛び立つ一羽の翼に、自然光を受ける様子を描いてください。',
+            };
+            $lines[] = '七赤の主役はどちらか一つだけです。鳥の場合は花弁を描かず、翼の反射で銀白を表現してください。同日の再提案ではもう一方の主役も選べます。';
+        }
+
+        if ($judgement['status'] === 'auspicious') {
+            $day = app(KigakuCalendar::class)->dayGanZhi($judgement['target_date']);
+            if (in_array(mb_substr($day, -1), ['辰', '巳'], true)) {
+                $lines[] = "日干支は{$day}です。巽（たつみ）の風を、主役のしなりや表面を渡る光でほのかに表してください。主方位は変えず、別の主役を足さないでください。";
+            }
+            if (in_array($day, ['庚辰', '辛巳'], true)) {
+                $lines[] = '納音の白鑞金を色の着想とし、乳白と淡い灰色の中に控えめな銀白の反射を置いてください。';
+            }
+        }
+
+        return '- '.implode("\n- ", $lines);
     }
 
     public function image(Wallpaper $wallpaper, ?CompositionProposal $proposal = null, bool $imageOnly = false): array

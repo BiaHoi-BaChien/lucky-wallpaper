@@ -107,6 +107,8 @@ class ApiWallpaperWorkflowTest extends TestCase
         Wallpaper::factory()->create(['target_date' => '2026-10-21', 'art_style' => '木版画。木目の輪郭。']);
         $payload = Fixtures::currentPayload();
         $payload['art_style'] = '切り絵と水彩の混合技法。紙の重なりと透明なにじみ。';
+        $payload['composition'] .= '右側の稜線が画面の内側へ向かって左上に伸びる。';
+        $payload['color_wu_xing'] = '左上からの自然光が稜線に銀白の反射を作る。';
         $payload['conclusion'] = $payload['title'].' × '.$payload['art_style'];
         $this->fakeApi($payload);
         $run = $this->start();
@@ -128,10 +130,12 @@ class ApiWallpaperWorkflowTest extends TestCase
             && $request['store'] === false && $request['text']['format']['strict'] === true
             && ! isset($request['text']['format']['schema']['properties']['kigaku']['properties']['candidate_directions']['uniqueItems'])
             && str_contains($request['input'], 'JSONオブジェクトのみ') && ! str_contains($request['input'], '必須の納品手順')
+            && str_contains($request['input'], '光を受け止める構図') && str_contains($request['input'], '己巳')
             && str_contains($request['input'], 'recent_art_styles') && str_contains($request['input'], '木版画。木目の輪郭。'));
         Http::assertSent(fn (Request $request) => $request->url() === 'https://api.openai.com/v1/images/generations'
             && $request['size'] === '1440x2560' && $request['n'] === 1
             && str_contains($request['prompt'], '画風: '.$payload['art_style'])
+            && str_contains($request['prompt'], $payload['color_wu_xing'])
             && str_contains($request['prompt'], $payload['composition']) && ! str_contains($request['prompt'], 'ダウンロード'));
         $this->handle($run);
         (new GenerateWallpaper($run->id, '2026-10-22'))->failed(null);

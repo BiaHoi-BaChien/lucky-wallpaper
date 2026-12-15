@@ -88,6 +88,48 @@ class ManualWallpaperWorkflowTest extends TestCase
         }
     }
 
+    #[DataProvider('lightAndMovementDays')]
+    public function test_light_and_movement_follow_the_fixed_position_and_day_in_both_prompts(
+        string $date, string $direction, int $star, array $included, array $excluded,
+    ): void {
+        $manual = $this->getJson('/wallpapers/proposals/manual-prompt?target_date='.$date)->assertOk()->json();
+        $api = app(WallpaperPromptService::class)->composition($date, jsonOnly: true);
+        foreach ([$manual, $api] as $prepared) {
+            $prompt = $prepared['prompt'];
+            $input = json_decode(explode('入力データ:', $prompt, 2)[1], true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame($direction, $input['fixed_kigaku']['primary_direction']);
+            $this->assertSame($star, $input['fixed_kigaku']['direction_star']);
+            $this->assertSame(KigakuPolicy::position($direction), $input['fixed_kigaku']['subject_position']);
+            $this->assertSame(KigakuPolicy::MOTIFS[$star], $input['star_motif']);
+            foreach (['光を受け止める構図', '流れはcompositionに', '部分はcolor_wu_xingに', ...$included] as $text) {
+                $this->assertStringContainsString($text, $prompt);
+            }
+            foreach ($excluded as $text) {
+                $this->assertStringNotContainsString($text, $prompt);
+            }
+        }
+    }
+
+    public static function lightAndMovementDays(): array
+    {
+        return [
+            'southeast flower' => ['2026-11-02', 'southeast', 7,
+                ['右下から画面の内側', '白い花一輪を優先', '器のように', '庚辰', '巽（たつみ）', '白鑞金'], ['カワセミ']],
+            'east bird' => ['2026-05-31', 'east', 7,
+                ['水辺の鳥を優先', 'カワセミ', '斜め左上', '乙巳', '巽（たつみ）'], ['白鑞金', '白い花一輪を優先']],
+            'same star without special day' => ['2026-12-23', 'southeast', 7,
+                ['白い花一輪を優先'], ['巽（たつみ）', '白鑞金']],
+            'same direction with different star' => ['2026-11-26', 'southeast', 1,
+                ['右下から画面の内側', '甲辰', '巽（たつみ）'], ['白い花一輪', 'カワセミ', '白鑞金']],
+            'white metal without seven' => ['2026-11-03', 'northeast', 1,
+                ['辛巳', '白鑞金', '巽（たつみ）'], ['白い花一輪', 'カワセミ']],
+            'ordinary day' => ['2026-12-16', 'east', 8,
+                ['右側の主役から左上'], ['巽（たつみ）', '白鑞金', '白い花一輪', 'カワセミ']],
+            'month branch is not the day branch' => ['2026-05-12', 'north', 1,
+                ['月盤を採用', '十二支巳', '中心軸に沿って上へ'], ['巽（たつみ）', '白鑞金']],
+        ];
+    }
+
     #[DataProvider('statuses')]
     public function test_json_and_image_are_saved_without_requesting_a_prompt_for_all_statuses(string $status): void
     {
@@ -305,6 +347,7 @@ class ManualWallpaperWorkflowTest extends TestCase
         $previous = $wallpaper->chosen_proposal_id;
         $prompt = $this->getJson('/wallpapers/'.$wallpaper->id.'/proposals/manual-prompt')->assertOk()->json();
         $this->assertStringContainsString('日盤＞月盤＞年盤の優先方式', $prompt['prompt']);
+        $this->assertStringContainsString('光を受け止める構図', $prompt['prompt']);
         $input = json_decode(explode('入力データ:', $prompt['prompt'], 2)[1], true, flags: JSON_THROW_ON_ERROR);
         $this->assertSame([], $input['recent_art_styles']);
         $this->assertSame($wallpaper->art_style, $input['previous_same_day_proposals'][0]['art_style']);

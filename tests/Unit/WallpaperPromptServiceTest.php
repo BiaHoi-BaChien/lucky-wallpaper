@@ -39,6 +39,8 @@ class WallpaperPromptServiceTest extends TestCase
             $this->assertStringContainsString('回座星: '.($direction === null ? 'なし（六白金星で補完）' : '七赤金星'), $prompt);
             $this->assertStringContainsString('左から'.$x.'%、上から'.$y.'%', $prompt);
             $this->assertStringContainsString('上部30%', $prompt);
+            $this->assertStringNotContainsString('光を受け止める構図', $prompt);
+            $this->assertStringNotContainsString('白い花一輪を優先', $prompt);
         }
         $this->assertSame($kigaku, $proposal->calendar_context['kigaku']);
     }

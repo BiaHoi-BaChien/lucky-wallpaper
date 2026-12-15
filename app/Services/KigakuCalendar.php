@@ -100,9 +100,16 @@ class KigakuCalendar
         ];
     }
 
+    public function dayGanZhi(string $date): string
+    {
+        [$year, $month, $day] = array_map('intval', explode('-', $date));
+
+        return Solar::fromYmd($year, $month, $day)->getLunar()->getDayInGanZhi();
+    }
+
     private function dayIndex(CarbonImmutable $day): int
     {
-        return LunarUtil::getJiaZiIndex(Solar::fromYmd(intval($day->format('Y')), intval($day->format('n')), intval($day->format('j')))->getLunar()->getDayInGanZhi());
+        return LunarUtil::getJiaZiIndex($this->dayGanZhi($day->toDateString()));
     }
 
     private function mod(int $number, int $modulus): int
