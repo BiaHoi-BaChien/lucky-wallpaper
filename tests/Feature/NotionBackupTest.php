@@ -212,6 +212,39 @@ class NotionBackupTest extends TestCase
         return [$wallpaper, $run, app(NotionClient::class), $images];
     }
 
+    public function test_missing_local_image_without_a_verified_backup_stops_before_updating_notion(): void
+    {
+        [$wallpaper, $run, $notion, $images] = $this->prepareWallpaperBackup();
+        Storage::disk('local')->delete('wallpapers/backup.jpg');
+
+        try {
+            (new SyncWallpaperResultToNotion($wallpaper->id, $run->id))->handle($notion, $images);
+            $this->fail('A missing image requires a previously verified backup.');
+        } catch (ExternalApiException $exception) {
+            $this->assertSame('local_backup_image_missing', $exception->errorCode);
+            $this->assertFalse($exception->retryable);
+        }
+        Http::assertNotSent(fn (Request $request): bool => $request->method() !== 'GET');
+        $this->assertNull($wallpaper->refresh()->result_synced_at);
+    }
+
+    public function test_missing_notion_file_url_keeps_the_local_image_for_retry(): void
+    {
+        $page = NotionFixtures::page('page-id', '2026-07-30', price: 1000);
+        [$wallpaper, $run, $notion, $images] = $this->prepareWallpaperBackup(nextPage: $page);
+
+        try {
+            (new SyncWallpaperResultToNotion($wallpaper->id, $run->id))->handle($notion, $images);
+            $this->fail('An unverified upload must not trigger local cleanup.');
+        } catch (ExternalApiException $exception) {
+            $this->assertSame('notion_file_verification_failed', $exception->errorCode);
+            $this->assertTrue($exception->retryable);
+        }
+        Storage::disk('local')->assertExists('wallpapers/backup.jpg');
+        $this->assertNull($wallpaper->refresh()->notion_image_sha256);
+        $this->assertNull($wallpaper->result_synced_at);
+    }
+
     public function test_remote_digest_mismatch_keeps_the_local_image_and_prior_archive_hash(): void
     {
         [$wallpaper, $run, $notion, $images] = $this->prepareWallpaperBackup(downloaded: 'different-bytes');

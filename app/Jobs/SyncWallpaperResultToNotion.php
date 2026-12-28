@@ -83,7 +83,7 @@ class SyncWallpaperResultToNotion implements ShouldQueue
         }
         if ($hadLocalImage) {
             $url = $notion->wallpaperFileUrl($verifiedPage);
-            if ($url === null || $archiveHash === null) {
+            if ($url === null) {
                 throw new ExternalApiException('notion_file_verification_failed', true);
             }
             $images->downloadNotionImage($url, $archiveHash);
