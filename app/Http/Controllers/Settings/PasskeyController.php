@@ -15,7 +15,7 @@ class PasskeyController extends Controller
             'passkeys' => $request->user()
                 ->passkeys()
                 ->latest()
-                ->get(['id', 'name', 'last_used_at', 'created_at']),
+                ->get(['id', 'name', 'last_used_at']),
         ]);
     }
 }

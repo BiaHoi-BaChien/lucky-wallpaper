@@ -8,16 +8,6 @@ const wallpaperStateLabels: Record<string, string> = {
     imported: 'バックアップから復元',
 };
 
-const proposalStatusLabels: Record<string, string> = {
-    proposed: '提案中',
-    approved: '承認済み',
-    rejected: '却下',
-};
-
 export function wallpaperStateLabel(state: string): string {
     return wallpaperStateLabels[state] ?? state;
-}
-
-export function proposalStatusLabel(status: string): string {
-    return proposalStatusLabels[status] ?? status;
 }

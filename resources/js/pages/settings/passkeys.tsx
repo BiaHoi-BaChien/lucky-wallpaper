@@ -11,7 +11,6 @@ interface Passkey {
     id: number;
     name: string;
     last_used_at: string | null;
-    created_at: string;
 }
 
 export default function Passkeys({ passkeys }: { passkeys: Passkey[] }) {

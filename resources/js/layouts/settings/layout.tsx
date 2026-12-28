@@ -9,22 +9,18 @@ const sidebarNavItems: NavItem[] = [
     {
         title: 'パスワード',
         url: route('password.edit'),
-        icon: null,
     },
     {
         title: 'パスキー',
         url: route('passkeys.index'),
-        icon: null,
     },
     {
         title: '表示',
         url: route('appearance'),
-        icon: null,
     },
     {
         title: 'Notionバックアップ',
         url: route('notion-backup.index'),
-        icon: null,
     },
 ];
 
