@@ -10,6 +10,8 @@ class KigakuPolicy
 
     public const PERSONAL_STAR = '六白金星';
 
+    public const BOARDS = ['day' => '日盤', 'month' => '月盤', 'year' => '年盤'];
+
     public const STARS = [1 => '一白水星', 2 => '二黒土星', 3 => '三碧木星', 4 => '四緑木星', 5 => '五黄土星',
         6 => '六白金星', 7 => '七赤金星', 8 => '八白土星', 9 => '九紫火星'];
 
@@ -141,7 +143,7 @@ class KigakuPolicy
         ];
         if (isset($kigaku['policy_version'])) {
             $lines[] = '方式の版: '.$kigaku['policy_version'];
-            $lines[] = '採用盤: '.(['day' => '日盤', 'month' => '月盤', 'year' => '年盤'][$kigaku['selected_board'] ?? ''] ?? 'なし');
+            $lines[] = '採用盤: '.(self::BOARDS[$kigaku['selected_board'] ?? ''] ?? 'なし');
             $lines[] = '回座星: '.(self::STARS[$kigaku['direction_star'] ?? 0] ?? 'なし（六白金星で補完）');
             $lines[] = '主役中心: 左から'.$kigaku['subject_position']['x_percent'].'%、上から'.$kigaku['subject_position']['y_percent'].'%';
         }

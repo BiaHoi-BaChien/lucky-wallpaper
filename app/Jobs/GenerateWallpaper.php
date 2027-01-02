@@ -54,6 +54,7 @@ class GenerateWallpaper implements ShouldQueue
                 ...$composition, 'calendar_context' => ['kigaku' => $result['kigaku']],
             ]);
             $imagePrompt = $prompts->image(new Wallpaper(['target_date' => $this->targetDate]), $proposal, imageOnly: true);
+            $run->update(['generation_preview' => ApiRun::generationPreview($result['kigaku'], $composition)]);
             $stored = $images->normalizeAndStore($openai->image($imagePrompt['prompt']));
 
             DB::transaction(function () use ($run, $result, $prepared, $prompts, $stored): void {
@@ -67,7 +68,7 @@ class GenerateWallpaper implements ShouldQueue
                     'image_sha256' => $stored['sha256'], 'state' => 'generated',
                 ]);
                 $run->update([
-                    'status' => 'succeeded', 'finished_at' => now(),
+                    'status' => 'succeeded', 'generation_preview' => null, 'finished_at' => now(),
                     'subject_type' => $wallpaper->getMorphClass(), 'subject_id' => $wallpaper->id,
                 ]);
             });
@@ -91,7 +92,7 @@ class GenerateWallpaper implements ShouldQueue
             default => 'wallpaper_generation_failed',
         };
         ApiRun::query()->whereKey($this->runId)->whereIn('status', ['queued', 'running'])->update([
-            'status' => 'failed', 'error_code' => $code, 'retryable' => false, 'finished_at' => now(),
+            'status' => 'failed', 'error_code' => $code, 'retryable' => false, 'generation_preview' => null, 'finished_at' => now(),
         ]);
     }
 }
