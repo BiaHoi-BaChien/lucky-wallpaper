@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Exceptions\ExternalApiException;
 use App\Models\CompositionProposal;
 use App\Models\Wallpaper;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -15,6 +16,8 @@ class WallpaperPromptService
     public function composition(string $targetDate, ?Wallpaper $wallpaper = null, bool $jsonOnly = false): array
     {
         $judgement = app(KigakuDetermination::class)->determine($targetDate);
+        $historyDays = 30;
+        $historyStart = CarbonImmutable::parse($targetDate, config('lucky.timezone'))->subDays($historyDays)->toDateString();
         $input = [
             'target_date' => $targetDate,
             'personal_star' => KigakuPolicy::PERSONAL_STAR,
@@ -22,9 +25,11 @@ class WallpaperPromptService
             'direction_labels' => KigakuPolicy::DIRECTIONS,
             'fixed_kigaku' => $judgement,
             'star_motif' => KigakuPolicy::MOTIFS[$judgement['direction_star'] ?? 6],
-            'recent_art_styles' => Wallpaper::query()->where('target_date', '<', $targetDate)
+            'recent_art_styles' => Wallpaper::query()
+                ->where('target_date', '>=', $historyStart)
+                ->where('target_date', '<', $targetDate)
                 ->whereRaw("TRIM(art_style) <> ''")
-                ->orderByDesc('target_date')->limit(14)
+                ->orderByDesc('target_date')
                 ->get(['target_date', 'art_style'])->toArray(),
         ];
         if ($wallpaper !== null) {
@@ -81,7 +86,7 @@ DELIVERY;
 - 向きと上昇の流れはcompositionに、自然光の向きと光が当たる部分はcolor_wu_xingに具体的に書き、画像に反映してください。縁起の解釈はsymbolismに限り、fixed_kigakuの判定理由やJSONの項目は変えないでください。
 
 画風と表現:
-- recent_art_stylesは対象日より前の登録済み壁紙のうち、画風がある直近14件（日付の新しい順）です。画風の重複を避けるためだけに使用し、当選実績や吉方位の判定には使わないでください。
+- recent_art_stylesは対象日の{$historyDays}日前から前日までの壁紙のうち、画風が登録されているものを日付の新しい順に並べた一覧です。画風の重複を避けるためだけに使用し、当選実績や吉方位の判定には使わないでください。
 - 最近使われていない画風・技法を最優先で選び、recent_art_stylesとprevious_same_day_proposalsにある画風・技法の繰り返しを避けてください。画風名の言い換えや色・光・質感だけの変更は別の画風とみなしません。候補がいずれも使用済みの場合は、最後の使用日が古い画風を優先してください。
 - 今回のモチーフを魅力的に表現する画風を自由に選んでください。以下の例に限定せず、複数の技法の組み合わせも使えます。
   - 写真、水彩、油彩、日本画、水墨画、木版画、北斎風の浮世絵（躍動感のある輪郭線・藍の濃淡・木版のぼかし摺り）

@@ -57,10 +57,10 @@ class ManualWallpaperWorkflowTest extends TestCase
         Queue::assertNothingPushed();
     }
 
-    public function test_manual_and_api_prompts_include_art_style_examples_and_recent_history(): void
+    public function test_manual_and_api_prompts_include_art_style_examples_and_30_days_of_history(): void
     {
         $history = [];
-        foreach (range(1, 16) as $day) {
+        foreach (range(1, 30) as $day) {
             $attributes = [
                 'target_date' => sprintf('2026-09-%02d', $day),
                 'art_style' => $day % 2 === 0 ? '水彩。淡いにじみ。' : '木版画。木目の輪郭。',
@@ -68,12 +68,10 @@ class ManualWallpaperWorkflowTest extends TestCase
             Wallpaper::factory()->create($attributes);
             $history[] = $attributes;
         }
-        foreach ([null, '', '   '] as $index => $style) {
-            Wallpaper::factory()->create(['target_date' => '2026-10-'.(19 + $index), 'art_style' => $style]);
-        }
-        Wallpaper::factory()->create(['target_date' => '2026-10-23', 'art_style' => '未来の画風']);
-        $manual = $this->getJson('/wallpapers/proposals/manual-prompt?target_date=2026-10-22')->assertOk()->json();
-        $api = app(WallpaperPromptService::class)->composition('2026-10-22', jsonOnly: true);
+        Wallpaper::factory()->create(['target_date' => '2026-08-31', 'art_style' => '31日前の画風']);
+        Wallpaper::factory()->create(['target_date' => '2026-10-02', 'art_style' => '未来の画風']);
+        $manual = $this->getJson('/wallpapers/proposals/manual-prompt?target_date=2026-10-01')->assertOk()->json();
+        $api = app(WallpaperPromptService::class)->composition('2026-10-01', jsonOnly: true);
 
         $examples = [
             'カートゥーンアニメ', '北斎風の浮世絵', '山下清風の切り絵', '映画ポスター風',
@@ -84,8 +82,23 @@ class ManualWallpaperWorkflowTest extends TestCase
                 $this->assertStringContainsString($style, $prepared['prompt']);
             }
             $input = json_decode(explode('入力データ:', $prepared['prompt'], 2)[1], true, flags: JSON_THROW_ON_ERROR);
-            $this->assertSame(array_reverse(array_slice($history, -14)), $input['recent_art_styles']);
+            $this->assertSame(array_reverse($history), $input['recent_art_styles']);
+            $this->assertStringContainsString('対象日の30日前から前日まで', $prepared['prompt']);
         }
+    }
+
+    public function test_missing_art_styles_are_not_backfilled_from_more_than_30_days_ago(): void
+    {
+        Wallpaper::factory()->create(['target_date' => '2026-09-21', 'art_style' => '31日前の画風']);
+        $oldest = ['target_date' => '2026-09-22', 'art_style' => '木版画'];
+        Wallpaper::factory()->create($oldest);
+        foreach ([null, '', '   '] as $index => $style) {
+            Wallpaper::factory()->create(['target_date' => '2026-10-'.(19 + $index), 'art_style' => $style]);
+        }
+
+        $prepared = app(WallpaperPromptService::class)->composition('2026-10-22');
+        $input = json_decode(explode('入力データ:', $prepared['prompt'], 2)[1], true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame([$oldest], $input['recent_art_styles']);
     }
 
     #[DataProvider('lightAndMovementDays')]
