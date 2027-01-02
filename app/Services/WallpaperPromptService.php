@@ -113,6 +113,7 @@ PROMPT;
 
         return [
             'prompt' => $prompt,
+            'fixed_kigaku' => $judgement,
             'input_hash' => $inputHash,
             'prompt_hash' => hash('sha256', $version.'|'.$prompt),
             'context_hash' => $inputHash,

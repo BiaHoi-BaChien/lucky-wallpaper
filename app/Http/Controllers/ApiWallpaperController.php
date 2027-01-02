@@ -43,11 +43,15 @@ class ApiWallpaperController extends Controller
                     'prompt_version' => KigakuPolicy::VERSION,
                     'input_hash' => $prepared['input_hash'],
                     'status' => 'queued',
+                    'generation_preview' => ApiRun::generationPreview($prepared['fixed_kigaku']),
                 ]);
                 try {
                     GenerateWallpaper::dispatch($run->id, $date)->afterCommit();
                 } catch (Throwable) {
-                    $run->update(['status' => 'failed', 'error_code' => 'generation_dispatch_failed', 'finished_at' => now()]);
+                    $run->update([
+                        'status' => 'failed', 'error_code' => 'generation_dispatch_failed',
+                        'generation_preview' => null, 'finished_at' => now(),
+                    ]);
                     throw ValidationException::withMessages(['api_generation' => '自動作成を開始できませんでした。キューの設定を確認してください。']);
                 }
             });

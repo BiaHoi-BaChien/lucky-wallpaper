@@ -21,7 +21,7 @@ class KigakuDetermination
             'reason' => '', 'fallback_reason' => '3盤すべてに吉方位がないため、六白金星の象意で補完。',
         ];
         $reasons = [];
-        foreach (['day' => '日盤', 'month' => '月盤', 'year' => '年盤'] as $type => $label) {
+        foreach (KigakuPolicy::BOARDS as $type => $label) {
             try {
                 $board = $this->calendar->board($date, $type);
                 $judgement = $this->evaluate($board);

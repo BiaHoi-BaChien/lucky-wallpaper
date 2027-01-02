@@ -3,6 +3,7 @@ import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { WallpaperGenerationProgress } from '@/components/wallpaper-generation-progress';
 import { Operation, useOperation } from '@/hooks/use-operation';
 import { router, useForm } from '@inertiajs/react';
 import { ImagePlus, LoaderCircle, Sparkles } from 'lucide-react';
@@ -86,10 +87,14 @@ export function ManualWallpaperForm({
 
     return (
         <section className="space-y-4">
-            <p className="text-muted-foreground text-sm">
-                {targetDate}
-                ・本命星は六白金星。アプリが確定した吉方位と主役位置を使い、構図JSONと壁紙画像を手動またはAPIで作成します。
-            </p>
+            {generating ? (
+                <WallpaperGenerationProgress operation={operation} />
+            ) : (
+                <p className="text-muted-foreground text-sm">
+                    {targetDate}
+                    ・本命星は六白金星。アプリが確定した吉方位と主役位置を使い、構図JSONと壁紙画像を手動またはAPIで作成します。
+                </p>
+            )}
             <div className="flex flex-wrap gap-3">
                 <Button type="button" disabled={busy} onClick={() => void load()}>
                     {loading ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ImagePlus aria-hidden="true" />}
@@ -116,12 +121,6 @@ export function ManualWallpaperForm({
                     {apiConfigured
                         ? '自動作成はAPI利用料が発生します。構図と画像を自動保存し、完了後に詳細を表示します。'
                         : 'API連携が未設定です。サーバーのOpenAI APIキーを設定すると自動作成できます。'}
-                </p>
-            )}
-            {generating && (
-                <p className="text-muted-foreground text-sm" role="status">
-                    {operation.status === 'queued' ? '自動作成の開始を待っています。' : '構図JSONと壁紙画像を作成しています。'}
-                    数分かかる場合があります。ページを閉じても処理は続きます。
                 </p>
             )}
             <InputError message={(generationForm.errors as Record<string, string>).api_generation ?? generationForm.errors.target_date} />
